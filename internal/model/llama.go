@@ -243,7 +243,13 @@ func (engine *Llama) SHA256() string { return engine.embedSHA256 }
 
 func (engine *Llama) GenerationSHA256() string { return engine.chatSHA256 }
 
+var ErrOutputBudget = errors.New("digest output exceeded token budget")
+
 func (engine *Llama) Generate(ctx context.Context, prompt string) (string, error) {
+	return engine.generate(ctx, prompt, nil)
+}
+
+func (engine *Llama) generate(ctx context.Context, prompt string, grammar *outputGrammar) (string, error) {
 	if engine.chatName == "" {
 		return "", errors.New("local generation model is not configured")
 	}
@@ -268,8 +274,12 @@ func (engine *Llama) Generate(ctx context.Context, prompt string) (string, error
 		if err := decodePrompt(ctx, task, tokens, int(batchSize)); err != nil {
 			return err
 		}
-		generatedText, err = sampleResponse(ctx, task, tokens)
-		generatedText = llama.ParseReasoning(generatedText).Content
+		if grammar != nil {
+			generatedText, err = grammar.generate(ctx, task, len(tokens))
+		} else {
+			generatedText, err = sampleResponse(ctx, task, tokens)
+			generatedText = llama.ParseReasoning(generatedText).Content
+		}
 		return err
 	})
 	return generatedText, err
@@ -367,7 +377,7 @@ func sampleResponse(ctx context.Context, task *llama.Task, promptTokens []llamas
 			return "", fmt.Errorf("digest token decode: %w", err)
 		}
 	}
-	return "", errors.New("digest output exceeded token budget")
+	return "", ErrOutputBudget
 }
 
 func tokenChunks(total, size int) [][2]int {

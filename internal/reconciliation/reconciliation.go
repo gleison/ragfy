@@ -20,6 +20,12 @@ type Request struct {
 	New          []knowledge.Document
 	Existing     []knowledge.Document
 	WithinSource bool
+	AllowedPairs map[Pair]bool
+}
+
+type Pair struct {
+	NewSourceID      string
+	ExistingSourceID string
 }
 
 type Action struct {

@@ -13,9 +13,10 @@ import (
 )
 
 func Run(action, source, dataDirectory, listenAddress string, input io.Reader, output io.Writer) {
-	timeout := 4 * time.Second
+	// Leave time for the hook process to exit before the host deadline.
+	timeout := 3 * time.Second
 	if action == "digest" || action == "reset" {
-		timeout = 2 * time.Second
+		timeout = 1500 * time.Millisecond
 	}
 	run(action, source, dataDirectory, listenAddress, input, output, &http.Client{Timeout: timeout})
 }

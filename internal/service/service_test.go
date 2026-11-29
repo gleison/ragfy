@@ -105,7 +105,7 @@ func newTestService(repository knowledge.Repository, corpus retrieval.Corpus, mo
 	return NewWithQueueCapacity(Dependencies{
 		Repository: repository,
 		Embedder:   models,
-		Extractor:  extraction.NewGenerative(models),
+		Extractor:  extraction.NewGenerative(models, models, nil),
 		Retriever:  retrieval.NewHybrid(corpus),
 	}, queueCapacity)
 }
@@ -439,8 +439,8 @@ func TestDigestEndToEndDeduplicatesAndReplacesSessionKnowledge(t *testing.T) {
 	firstEvidence := "Ragfy runs as a persistent local Go daemon for prompt hooks."
 	secondEvidence := "Ragfy stores its local knowledge in a SQLite repository."
 	models := &fakeModelEngine{generated: []string{
-		groundedFactJSON(firstEvidence, firstEvidence),
-		groundedFactJSON(secondEvidence, secondEvidence),
+		groundedFactJSON(firstEvidence, "W1M1"),
+		groundedFactJSON(secondEvidence, "W1M3"),
 	}}
 	service := newTestService(repo, repo, models, 1)
 	transcript := filepath.Join(t.TempDir(), "session.jsonl")
@@ -482,7 +482,7 @@ func TestDigestStoresGlobalKnowledgeWithoutProjectRestriction(t *testing.T) {
 	ctx := context.Background()
 	repo := openTestRepository(t)
 	evidence := "Sempre use métodos atômicos e nomes significativos em qualquer projeto."
-	response := fmt.Sprintf(`{"problems":[],"facts":[],"preferences":[{"preference":"Usar métodos atômicos e nomes significativos.","why":"","applies_to":"qualquer projeto","evidence":%q,"acceptance":"explicit","acceptance_evidence":"","visibility":"global"}],"decisions":[]}`, evidence)
+	response := fmt.Sprintf(`{"problems":[],"facts":[],"preferences":[{"preference":"Usar métodos atômicos e nomes significativos.","why":"","applies_to":"qualquer projeto","evidence":%q,"acceptance":"explicit","acceptance_evidence":"","visibility":"global"}],"decisions":[]}`, "W1M1")
 	service := newTestService(repo, repo, &fakeModelEngine{generated: []string{response}}, 1)
 	transcript := filepath.Join(t.TempDir(), "session.jsonl")
 	writeCodexTranscript(t, transcript, evidence, strings.Repeat("Additional durable engineering context. ", 20))
@@ -502,7 +502,7 @@ func TestDigestSupersedesOlderKnowledgeAcrossSessions(t *testing.T) {
 	repo := openTestRepository(t)
 	oldFact := "Ragfy stores durable knowledge in an embedded file database."
 	newFact := "Ragfy stores durable knowledge in the PostgreSQL service."
-	models := &fakeModelEngine{generated: []string{groundedFactJSON(oldFact, oldFact), groundedFactJSON(newFact, newFact)}}
+	models := &fakeModelEngine{generated: []string{groundedFactJSON(oldFact, "W1M1"), groundedFactJSON(newFact, "W1M1")}}
 	reconciler := &fakeReconciler{relation: reconciliation.RelationSupersedes}
 	service := newTestService(repo, repo, models, 1)
 	service.reconciler = reconciler
@@ -541,7 +541,7 @@ func TestDigestDoesNotLetLateProcessedOldSessionWin(t *testing.T) {
 	repo := openTestRepository(t)
 	newFact := "Ragfy stores durable knowledge in the PostgreSQL service."
 	oldFact := "Ragfy stores durable knowledge in an embedded file database."
-	models := &fakeModelEngine{generated: []string{groundedFactJSON(newFact, newFact), groundedFactJSON(oldFact, oldFact)}}
+	models := &fakeModelEngine{generated: []string{groundedFactJSON(newFact, "W1M1"), groundedFactJSON(oldFact, "W1M1")}}
 	reconciler := &fakeReconciler{relation: reconciliation.RelationSupersedes}
 	service := newTestService(repo, repo, models, 1)
 	service.reconciler = reconciler
@@ -566,7 +566,7 @@ func TestDigestDoesNotLetLateProcessedOldSessionWin(t *testing.T) {
 func TestDigestUnifiesDuplicateKnowledgeAndPreservesBothRecords(t *testing.T) {
 	repo := openTestRepository(t)
 	fact := "Ragfy uses a persistent Go service for prompt hooks."
-	models := &fakeModelEngine{generated: []string{groundedFactJSON(fact, fact), groundedFactJSON(fact, fact)}}
+	models := &fakeModelEngine{generated: []string{groundedFactJSON(fact, "W1M1"), groundedFactJSON(fact, "W1M1")}}
 	reconciler := &fakeReconciler{relation: reconciliation.RelationDuplicate}
 	service := newTestService(repo, repo, models, 1)
 	service.reconciler = reconciler
@@ -600,7 +600,7 @@ func TestDigestReconciliationFailurePreservesSessionState(t *testing.T) {
 	repo := openTestRepository(t)
 	first := "Ragfy uses a persistent Go service for prompt hooks."
 	second := "Ragfy uses a supervised worker service for prompt hooks."
-	models := &fakeModelEngine{generated: []string{groundedFactJSON(first, first), groundedFactJSON(second, second)}}
+	models := &fakeModelEngine{generated: []string{groundedFactJSON(first, "W1M1"), groundedFactJSON(second, "W1M1")}}
 	reconciler := &fakeReconciler{}
 	service := newTestService(repo, repo, models, 1)
 	service.reconciler = reconciler
@@ -631,7 +631,7 @@ func TestDigestKeepsAmbiguousAndCrossProjectKnowledgeActive(t *testing.T) {
 	repo := openTestRepository(t)
 	first := "Ragfy stores project configuration in a local repository."
 	second := "Another project stores configuration in a remote repository."
-	models := &fakeModelEngine{generated: []string{groundedFactJSON(first, first), groundedFactJSON(second, second)}}
+	models := &fakeModelEngine{generated: []string{groundedFactJSON(first, "W1M1"), groundedFactJSON(second, "W1M1")}}
 	reconciler := &fakeReconciler{relation: reconciliation.RelationSupersedes}
 	service := newTestService(repo, repo, models, 1)
 	service.reconciler = reconciler
@@ -649,7 +649,7 @@ func TestDigestKeepsAmbiguousAndCrossProjectKnowledgeActive(t *testing.T) {
 
 	// An empty reconciliation result represents an ambiguous or complementary pair.
 	third := "Ragfy stores configuration and operational metadata locally."
-	models.generated = append(models.generated, groundedFactJSON(third, third))
+	models.generated = append(models.generated, groundedFactJSON(third, "W1M1"))
 	reconciler.relation = ""
 	digestFactAt(t, service, filepath.Join(directory, "ambiguous.jsonl"), "ambiguous", "ragfy", "2026-03-02T12:00:00Z", third)
 	documents, err = repo.Documents(context.Background())
@@ -679,7 +679,7 @@ func TestDigestFailurePreservesPreviouslyStoredKnowledge(t *testing.T) {
 	ctx := context.Background()
 	repo := openTestRepository(t)
 	evidence := "Ragfy runs as a persistent local Go daemon for prompt hooks."
-	models := &fakeModelEngine{generated: []string{groundedFactJSON(evidence, evidence), `{`, `still not JSON`}}
+	models := &fakeModelEngine{generated: []string{groundedFactJSON(evidence, "W1M1"), `{`, `still not JSON`}}
 	service := newTestService(repo, repo, models, 1)
 	transcript := filepath.Join(t.TempDir(), "session.jsonl")
 	writeCodexTranscript(t, transcript, evidence, strings.Repeat("Durable context. ", 40))
@@ -705,7 +705,7 @@ func TestDigestRetriesOnceAfterTruncatedModelJSON(t *testing.T) {
 	ctx := context.Background()
 	repo := openTestRepository(t)
 	evidence := "Ragfy uses a local SQLite repository for durable knowledge."
-	models := &fakeModelEngine{generated: []string{`{"problems":[],"facts":[`, groundedFactJSON(evidence, evidence)}}
+	models := &fakeModelEngine{generated: []string{`{"problems":[],"facts":[`, groundedFactJSON(evidence, "W1M1")}}
 	service := newTestService(repo, repo, models, 1)
 	transcript := filepath.Join(t.TempDir(), "session.jsonl")
 	writeCodexTranscript(t, transcript, evidence, strings.Repeat("Technical discussion. ", 35))
@@ -934,11 +934,11 @@ func TestLocalDigestKeepsOneProjectFactAndExplicitDecision(t *testing.T) {
 		{"fact":%q,"evidence":%q,"visibility":"project"}],
 		"preferences":[{"preference":%q,"evidence":%q,"acceptance":"explicit","visibility":"global"}],
 		"decisions":[{"decision":%q,"evidence":%q,"acceptance":"explicit","visibility":"project"}]}`,
-		evidence, evidence+" "+distinct,
-		distinct, distinct, preference, preference, decision, decision)
+		"W1M2", "W1M2",
+		distinct, "W1M2", preference, "W1M1", decision, "W1M1")
 	models := &fakeModelEngine{generated: []string{response}}
 	service := New(Dependencies{
-		Repository: repo, Embedder: models, Extractor: extraction.NewLocalGenerative(models),
+		Repository: repo, Embedder: models, Extractor: extraction.NewGenerative(models, models, nil),
 		Reconciler: sourceRegressionReconciler{},
 	})
 	transcript := filepath.Join(t.TempDir(), "session.jsonl")
@@ -984,4 +984,20 @@ func (sourceRegressionReconciler) Reconcile(_ context.Context, request reconcili
 		return []reconciliation.Action{{NewSourceID: first.SourceID, ExistingSourceID: second.SourceID, Relation: reconciliation.RelationDuplicate}}, nil
 	}
 	return nil, nil
+}
+
+func TestDeduplicateSourceComparesTranslatedProblems(t *testing.T) {
+	service := &Service{reconciler: reconciliation.NewGenerative(&fakeModelEngine{generated: []string{
+		`{"actions":[{"new_source_id":"N1","existing_source_id":"E1","relation":"duplicate"}]}`,
+		`{"actions":[]}`,
+	}})}
+	documents := []knowledge.Document{
+		{SourceID: "portuguese", Kind: "problem", Scope: knowledge.ScopeProject, Content: "O hook de recuperação excedeu o limite de quatro segundos"},
+		{SourceID: "english", Kind: "problem", Scope: knowledge.ScopeProject, Content: "The recall hook timed out"},
+		{SourceID: "distinct", Kind: "problem", Scope: knowledge.ScopeProject, Content: "Build failed"},
+	}
+	result, err := service.deduplicateSourceDocuments(context.Background(), documents, knowledge.Source{})
+	if err != nil || len(result) != 2 || result[0].SourceID != "portuguese" || result[1].SourceID != "distinct" {
+		t.Fatalf("expected original and distinct incident, got %#v, error %v", result, err)
+	}
 }

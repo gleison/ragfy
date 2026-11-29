@@ -53,9 +53,11 @@ type Service struct {
 }
 
 type RuntimeInfo struct {
-	Version string
-	Model   string
-	Pooling string
+	Version        string
+	Model          string
+	Pooling        string
+	DatabasePath   string
+	ServiceLogPath string
 }
 
 type Dependencies struct {
@@ -257,11 +259,17 @@ func (service *Service) handleRecall(writer http.ResponseWriter, request *http.R
 		return
 	}
 	query = truncate(query, 1600)
-	ctx, cancel := context.WithTimeout(request.Context(), 35*time.Second)
+	timeout := 35 * time.Second
+	if payload.Source != "cli" {
+		timeout = 2500 * time.Millisecond
+	}
+	ctx, cancel := context.WithTimeout(request.Context(), timeout)
 	defer cancel()
+	embeddingStarted := time.Now()
 	queryVector, err := service.embedder.EmbedQuery(ctx, query)
+	embeddingElapsed := time.Since(embeddingStarted).Round(time.Millisecond)
 	if err != nil {
-		log.Printf("recall embedding: %v", err)
+		log.Printf("recall embedding: duration=%s error=%v", embeddingElapsed, err)
 		writeJSON(writer, map[string]string{})
 		return
 	}
@@ -269,9 +277,10 @@ func (service *Service) handleRecall(writer http.ResponseWriter, request *http.R
 	if project == "" {
 		project = projectName(payload.CWD)
 	}
+	searchStarted := time.Now()
 	explanation, err := service.retriever.Explain(ctx, retrieval.Query{Text: query, Vector: queryVector, Limit: 4, Project: project})
 	if err != nil {
-		log.Printf("recall search: %v", err)
+		log.Printf("recall search: embedding=%s search=%s error=%v", embeddingElapsed, time.Since(searchStarted).Round(time.Millisecond), err)
 		writeJSON(writer, map[string]string{})
 		return
 	}
@@ -323,7 +332,7 @@ func (service *Service) handleRecall(writer http.ResponseWriter, request *http.R
 		}
 		event.ResultCount = len(hits)
 		event.CandidateCount = len(event.Results)
-		if err := service.repository.RecordRecall(request.Context(), event); err != nil {
+		if err := service.repository.RecordRecall(ctx, event); err != nil {
 			log.Printf("recall audit session=%s: %v", payload.SessionID, err)
 		}
 	}
@@ -586,8 +595,8 @@ func (service *Service) processSource(ctx context.Context, source knowledge.Sour
 	if err != nil {
 		return 0, err
 	}
-	candidates := reconciliationCandidates(documents, stored, source)
-	actions, err := service.reconciler.Reconcile(ctx, reconciliation.Request{SessionID: source.ID, Provider: source.Provider, Project: source.Project, New: documents, Existing: candidates})
+	candidates, allowedPairs := reconciliationCandidates(documents, stored, source)
+	actions, err := service.reconciler.Reconcile(ctx, reconciliation.Request{SessionID: source.ID, Provider: source.Provider, Project: source.Project, New: documents, Existing: candidates, AllowedPairs: allowedPairs})
 	if err != nil {
 		return 0, err
 	}
@@ -744,17 +753,21 @@ func (service *Service) Digest(ctx context.Context, payload api.HookPayload) err
 		log.Printf("digest %s: skipped extraction spine_characters=%d minimum=%d stored=0", sessionID, len(spine), minimumSpineCharacters)
 		return service.repository.CommitSession(ctx, knowledge.SessionCommit{SessionID: sessionID, TranscriptHash: transcriptHash, Source: source})
 	}
-	documents, err := service.extractor.Extract(ctx, extraction.Request{SessionID: sessionID, Provider: payload.Source, Project: project, Spine: spine})
+	documents, err := service.extractor.Extract(ctx, extraction.Request{SessionID: sessionID, Provider: payload.Source, Project: project, Spine: spine, DatabasePath: service.runtime.DatabasePath, ServiceLogPath: service.runtime.ServiceLogPath})
 	if err != nil {
 		return err
 	}
+	embeddingStarted := time.Now()
 	if err := service.prepareDocuments(ctx, documents, source); err != nil {
 		return err
 	}
+	embeddingDuration := time.Since(embeddingStarted)
+	deduplicationStarted := time.Now()
 	documents, err = service.deduplicateSourceDocuments(ctx, documents, source)
 	if err != nil {
 		return err
 	}
+	deduplicationDuration := time.Since(deduplicationStarted)
 	for index := range documents {
 		documents[index].Metadata["transcript_hash"] = transcriptHash
 	}
@@ -762,16 +775,18 @@ func (service *Service) Digest(ctx context.Context, payload api.HookPayload) err
 	if err != nil {
 		return err
 	}
-	candidates := reconciliationCandidates(documents, stored, source)
-	actions, err := service.reconciler.Reconcile(ctx, reconciliation.Request{SessionID: sessionID, Provider: payload.Source, Project: project, New: documents, Existing: candidates})
+	candidates, allowedPairs := reconciliationCandidates(documents, stored, source)
+	reconciliationStarted := time.Now()
+	actions, err := service.reconciler.Reconcile(ctx, reconciliation.Request{SessionID: sessionID, Provider: payload.Source, Project: project, New: documents, Existing: candidates, AllowedPairs: allowedPairs})
 	if err != nil {
 		return err
 	}
+	reconciliationDuration := time.Since(reconciliationStarted)
 	supersessions := resolveSupersessions(actions, documents, candidates)
 	if err := service.repository.CommitSession(ctx, knowledge.SessionCommit{SessionID: sessionID, TranscriptHash: transcriptHash, Source: source, Documents: documents, Supersessions: supersessions}); err != nil {
 		return err
 	}
-	log.Printf("digest %s: stored=%d reconciliation_candidates=%d superseded=%d", sessionID, len(documents), len(candidates), len(supersessions))
+	log.Printf("digest %s: stored=%d reconciliation_candidates=%d superseded=%d embeddings=%s deduplication=%s reconciliation=%s", sessionID, len(documents), len(candidates), len(supersessions), embeddingDuration.Round(time.Millisecond), deduplicationDuration.Round(time.Millisecond), reconciliationDuration.Round(time.Millisecond))
 	return nil
 }
 
@@ -812,13 +827,14 @@ func (service *Service) deduplicateSourceDocuments(ctx context.Context, document
 
 func duplicateOfRetainedDocument(ctx context.Context, reconciler reconciliation.Reconciler, source knowledge.Source, candidate knowledge.Document, retainedDocuments []knowledge.Document) (bool, error) {
 	for _, retained := range retainedDocuments {
-		if candidate.Kind == "problem" || candidate.Kind != retained.Kind || candidate.Scope != retained.Scope {
+		if candidate.Kind != retained.Kind || candidate.Scope != retained.Scope || candidate.Project != retained.Project {
 			continue
 		}
 		if candidate.SourceID == retained.SourceID {
 			return true, nil
 		}
-		if !sharesEvidence(candidate, retained) && vectorSimilarity(candidate.Vector, retained.Vector) < reconciliationSimilarity {
+		// Compare problem reports even when translations use different wording and evidence.
+		if candidate.Kind != "problem" && !sharesEvidence(candidate, retained) && vectorSimilarity(candidate.Vector, retained.Vector) < reconciliationSimilarity {
 			continue
 		}
 		actions, err := reconciler.Reconcile(ctx, reconciliation.Request{
@@ -844,7 +860,7 @@ func sharesEvidence(first, second knowledge.Document) bool {
 		(strings.Contains(firstEvidence, secondEvidence) || strings.Contains(secondEvidence, firstEvidence))
 }
 
-func reconciliationCandidates(newDocuments, stored []knowledge.Document, source knowledge.Source) []knowledge.Document {
+func reconciliationCandidates(newDocuments, stored []knowledge.Document, source knowledge.Source) ([]knowledge.Document, map[reconciliation.Pair]bool) {
 	replaced := make(map[string]bool)
 	for _, document := range stored {
 		if sameSourceLineage(document, source) {
@@ -852,6 +868,7 @@ func reconciliationCandidates(newDocuments, stored []knowledge.Document, source 
 		}
 	}
 	selected := make(map[string]knowledge.Document)
+	allowedPairs := make(map[reconciliation.Pair]bool)
 	for _, incoming := range newDocuments {
 		if incoming.Kind == "problem" {
 			continue
@@ -873,6 +890,7 @@ func reconciliationCandidates(newDocuments, stored []knowledge.Document, source 
 		sort.Slice(scored, func(first, second int) bool { return scored[first].score > scored[second].score })
 		for _, candidate := range scored[:min(len(scored), maximumReconciliationCandidates)] {
 			selected[candidate.document.SourceID] = candidate.document
+			allowedPairs[reconciliation.Pair{NewSourceID: incoming.SourceID, ExistingSourceID: candidate.document.SourceID}] = true
 		}
 	}
 	result := make([]knowledge.Document, 0, len(selected))
@@ -880,7 +898,7 @@ func reconciliationCandidates(newDocuments, stored []knowledge.Document, source 
 		result = append(result, document)
 	}
 	sort.Slice(result, func(first, second int) bool { return result[first].SourceID < result[second].SourceID })
-	return result
+	return result, allowedPairs
 }
 
 func sameSourceLineage(document knowledge.Document, source knowledge.Source) bool {

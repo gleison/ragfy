@@ -296,3 +296,25 @@ func TestKnowledgeOverlapDetectsProblemDecisionDuplication(t *testing.T) {
 		t.Fatalf("unrelated overlap = %.2f, want less than 0.35", overlap)
 	}
 }
+
+func TestParseRecordsRanksValidatedCandidatesBeforeApplyingLimit(t *testing.T) {
+	const spine = "USER: The current storage backend is SQLite. The current search is hybrid. The current cache stores GGUF files. The current service binds to loopback. A future version will support PostgreSQL."
+	response := `{"problems":[],"preferences":[],"decisions":[],"facts":[
+		{"fact":"Support for PostgreSQL is planned","evidence":"A future version will support PostgreSQL.","status":"planned","visibility":"project"},
+		{"fact":"The project uses an invented service","evidence":"This evidence does not exist.","visibility":"project"},
+		{"fact":"The current storage backend is SQLite","evidence":"The current storage backend is SQLite.","visibility":"project"},
+		{"fact":"The current search is hybrid","evidence":"The current search is hybrid.","visibility":"project"},
+		{"fact":"The current cache stores GGUF files","evidence":"The current cache stores GGUF files.","visibility":"project"},
+		{"fact":"The current service binds to loopback","evidence":"The current service binds to loopback.","visibility":"project"}]}`
+	documents, audit, err := ParseRecordsWithAudit(response, spine)
+	if err != nil || len(documents) != 4 || documents[3].Title != "The current service binds to loopback" {
+		t.Fatalf("expected four current facts, got %#v, error %v", documents, err)
+	}
+	if len(audit.Discards) != 2 || audit.Discards[0].Position != 2 || audit.Discards[0].Reason != "evidence_not_in_transcript" ||
+		audit.Discards[1].Position != 1 || audit.Discards[1].Reason != "candidate_limit_exceeded" {
+		t.Fatalf("unexpected discards: %#v", audit.Discards)
+	}
+	if candidate, ok := audit.Discards[1].Candidate.(factRecord); !ok || candidate.Fact != "Support for PostgreSQL is planned" {
+		t.Fatalf("expected the discarded candidate in the audit: %#v", audit.Discards[1])
+	}
+}

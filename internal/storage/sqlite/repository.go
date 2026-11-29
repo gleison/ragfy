@@ -496,7 +496,15 @@ func documentIDs(ctx context.Context, transaction *sql.Tx, query string, argumen
 
 func retireDocuments(ctx context.Context, transaction *sql.Tx, ids []string, replacement, now string) error {
 	for _, id := range ids {
-		if _, err := transaction.ExecContext(ctx, `UPDATE docs SET status='active',superseded_by='',superseded_at='',consolidation_reason='' WHERE superseded_by=?`, id); err != nil {
+		if _, err := transaction.ExecContext(ctx, `UPDATE docs AS dependent
+SET status='active',superseded_by='',superseded_at='',consolidation_reason=''
+WHERE superseded_by=? AND NOT EXISTS (
+	SELECT 1 FROM docs AS winner
+	JOIN knowledge_sources AS prior ON prior.id=winner.origin_id
+	JOIN knowledge_sources AS related ON related.id=dependent.origin_id
+	WHERE winner.source_id=dependent.superseded_by
+	  AND prior.kind=related.kind AND prior.source_key=related.source_key AND prior.project=related.project
+)`, id); err != nil {
 			return err
 		}
 		if _, err := transaction.ExecContext(ctx, `UPDATE docs SET status='superseded',superseded_by=?,superseded_at=?,consolidation_reason='source updated' WHERE source_id=?`, replacement, now, id); err != nil {

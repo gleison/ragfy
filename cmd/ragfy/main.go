@@ -455,7 +455,8 @@ func serve() (resultErr error) {
 	if err != nil {
 		return err
 	}
-	repository, err := sqlite.Open(sqlite.Config{Path: filepath.Join(dataDirectory, "memory.sqlite")})
+	databasePath := filepath.Join(dataDirectory, "memory.sqlite")
+	repository, err := sqlite.Open(sqlite.Config{Path: databasePath})
 	if err != nil {
 		return err
 	}
@@ -485,9 +486,11 @@ func serve() (resultErr error) {
 		Retriever:  retrieval.NewHybrid(repository),
 		Reconciler: reconciler,
 		Runtime: service.RuntimeInfo{
-			Version: buildinfo.DisplayVersion(),
-			Model:   configuration.Embedding.Name(),
-			Pooling: configuration.Embedding.Pooling,
+			Version:        buildinfo.DisplayVersion(),
+			Model:          configuration.Embedding.Name(),
+			Pooling:        configuration.Embedding.Pooling,
+			DatabasePath:   databasePath,
+			ServiceLogPath: logFile.Name(),
 		},
 	})
 	applicationService.StartWorker(ctx)
@@ -506,11 +509,23 @@ func serve() (resultErr error) {
 	return err
 }
 
-func knowledgePipeline(dataDirectory string, configuration appconfig.Config, generator model.Generator) (extraction.Extractor, reconciliation.Reconciler, error) {
+func knowledgePipeline(dataDirectory string, configuration appconfig.Config, generator *model.Llama) (extraction.Extractor, reconciliation.Reconciler, error) {
 	extractors := map[string]extraction.Extractor{}
 	reconcilers := map[string]reconciliation.Reconciler{}
 	if configuration.Generation != nil {
-		localExtractor := extraction.NewLocalGenerative(generator)
+		verifier, err := generator.WithOutputGrammar(extraction.GroundingGrammar)
+		if err != nil {
+			return nil, nil, fmt.Errorf("compile grounding output grammar: %w", err)
+		}
+		reviewer, err := generator.WithOutputGrammar(extraction.ReviewGrammar)
+		if err != nil {
+			return nil, nil, fmt.Errorf("compile fact review output grammar: %w", err)
+		}
+		decisionReviewer, err := generator.WithOutputGrammar(extraction.DecisionRecoveryGrammar)
+		if err != nil {
+			return nil, nil, fmt.Errorf("compile decision recovery grammar: %w", err)
+		}
+		localExtractor := extraction.NewGenerative(generator, reviewer, verifier).WithDecisionRecovery(decisionReviewer)
 		localReconciler := reconciliation.NewGenerative(generator)
 		for _, source := range configuration.Integrations {
 			extractors[source] = localExtractor
@@ -526,6 +541,18 @@ func knowledgePipeline(dataDirectory string, configuration appconfig.Config, gen
 	if err := os.WriteFile(schemaPath, []byte(digest.JSONSchema+"\n"), 0600); err != nil {
 		return nil, nil, err
 	}
+	reviewSchemaPath := filepath.Join(agentDirectory, "fact-review.schema.json")
+	if err := os.WriteFile(reviewSchemaPath, []byte(extraction.ReviewSchema+"\n"), 0600); err != nil {
+		return nil, nil, err
+	}
+	groundingSchemaPath := filepath.Join(agentDirectory, "grounding.schema.json")
+	if err := os.WriteFile(groundingSchemaPath, []byte(extraction.GroundingSchema+"\n"), 0600); err != nil {
+		return nil, nil, err
+	}
+	decisionSchemaPath := filepath.Join(agentDirectory, "decision-recovery.schema.json")
+	if err := os.WriteFile(decisionSchemaPath, []byte(extraction.DecisionRecoverySchema+"\n"), 0600); err != nil {
+		return nil, nil, err
+	}
 	reconciliationSchemaPath := filepath.Join(agentDirectory, "reconciliation.schema.json")
 	if err := os.WriteFile(reconciliationSchemaPath, []byte(reconciliation.JSONSchema+"\n"), 0600); err != nil {
 		return nil, nil, err
@@ -535,7 +562,7 @@ func knowledgePipeline(dataDirectory string, configuration appconfig.Config, gen
 		if executableErr != nil {
 			return nil, nil, executableErr
 		}
-		extractors["codex"] = extraction.NewGenerative(model.NewCodexGenerator(codexExecutable, agentDirectory, schemaPath))
+		extractors["codex"] = extraction.NewGenerative(model.NewCodexGenerator(codexExecutable, agentDirectory, schemaPath), model.NewCodexGenerator(codexExecutable, agentDirectory, reviewSchemaPath), model.NewCodexGenerator(codexExecutable, agentDirectory, groundingSchemaPath)).WithDecisionRecovery(model.NewCodexGenerator(codexExecutable, agentDirectory, decisionSchemaPath))
 		reconcilers["codex"] = reconciliation.NewGenerative(model.NewCodexGenerator(codexExecutable, agentDirectory, reconciliationSchemaPath))
 	}
 	if configuration.Enabled("claude") {
@@ -543,7 +570,7 @@ func knowledgePipeline(dataDirectory string, configuration appconfig.Config, gen
 		if executableErr != nil {
 			return nil, nil, executableErr
 		}
-		extractors["claude"] = extraction.NewGenerative(model.NewClaudeGenerator(claudeExecutable, agentDirectory, digest.JSONSchema))
+		extractors["claude"] = extraction.NewGenerative(model.NewClaudeGenerator(claudeExecutable, agentDirectory, digest.JSONSchema), model.NewClaudeGenerator(claudeExecutable, agentDirectory, extraction.ReviewSchema), model.NewClaudeGenerator(claudeExecutable, agentDirectory, extraction.GroundingSchema)).WithDecisionRecovery(model.NewClaudeGenerator(claudeExecutable, agentDirectory, extraction.DecisionRecoverySchema))
 		reconcilers["claude"] = reconciliation.NewGenerative(model.NewClaudeGenerator(claudeExecutable, agentDirectory, reconciliation.JSONSchema))
 	}
 	return extraction.NewRouter(extractors), reconciliation.NewRouter(reconcilers), nil

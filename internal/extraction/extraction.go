@@ -9,12 +9,14 @@ import (
 )
 
 type Request struct {
-	SessionID string
-	Provider  string
-	Project   string
-	Spine     string
-	Kind      string
-	Title     string
+	SessionID      string
+	Provider       string
+	Project        string
+	Spine          string
+	Kind           string
+	Title          string
+	DatabasePath   string
+	ServiceLogPath string
 }
 
 type Extractor interface {

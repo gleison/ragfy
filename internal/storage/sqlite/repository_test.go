@@ -386,3 +386,33 @@ func TestSessionsInspectAndForgetTransactionally(t *testing.T) {
 		t.Fatalf("second forget err=%v", err)
 	}
 }
+
+func TestCommitSessionDoesNotReactivateDuplicateFromOlderVersion(t *testing.T) {
+	ctx := context.Background()
+	repo := openTestRepository(t)
+	original := testSource("original", "session", "same-session")
+	document := knowledge.Document{Source: "transcripts", SourceID: "winner", Content: "original", Kind: "problem", Scope: knowledge.ScopeGlobal}
+	duplicate := document
+	duplicate.SourceID = "duplicate"
+	if err := repo.CommitSession(ctx, knowledge.SessionCommit{SessionID: original.Key, TranscriptHash: "original-hash", Source: original,
+		Documents:     []knowledge.Document{document, duplicate},
+		Supersessions: []knowledge.Supersession{{LoserSourceID: duplicate.SourceID, WinnerSourceID: document.SourceID, Reason: "duplicate"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	replacement := testSource("replacement", "session", original.Key)
+	document.SourceID = "new-winner"
+	if err := repo.CommitSession(ctx, knowledge.SessionCommit{SessionID: original.Key, TranscriptHash: "replacement-hash", Source: replacement, Documents: []knowledge.Document{document}}); err != nil {
+		t.Fatal(err)
+	}
+	documents, err := repo.Documents(ctx)
+	if err != nil || len(documents) != 3 {
+		t.Fatalf("expected three records in history, got %d: %v", len(documents), err)
+	}
+	for _, stored := range documents {
+		if (stored.Status == knowledge.StatusActive) != (stored.SourceID == "new-winner") {
+			t.Fatalf("unexpected status %q for %s", stored.Status, stored.SourceID)
+		}
+	}
+}
