@@ -8,10 +8,17 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"ragfy/internal/agent"
 )
 
 func Setup(executable string) error {
-	return Configure(executable, []string{"claude", "codex"})
+	definitions := agent.Definitions()
+	enabled := make([]string, 0, len(definitions))
+	for _, target := range definitions {
+		enabled = append(enabled, target.Name)
+	}
+	return Configure(executable, enabled)
 }
 
 func Configure(executable string, enabled []string) error {
@@ -22,27 +29,25 @@ func Configure(executable string, enabled []string) error {
 	if err != nil {
 		return err
 	}
-	for _, target := range []struct{ path, source string }{
-		{filepath.Join(home, ".claude", "settings.json"), "claude"},
-		{filepath.Join(home, ".codex", "hooks.json"), "codex"},
-	} {
+	for _, target := range agent.Definitions() {
+		path := filepath.Join(home, target.HookPath)
 		selected := false
 		for _, source := range enabled {
-			selected = selected || source == target.source
+			selected = selected || source == target.Name
 		}
 		var configureErr error
 		if selected {
-			configureErr = MergeConfig(target.path, executable, target.source)
+			configureErr = MergeConfig(path, executable, target.Name)
 		} else {
-			configureErr = RemoveConfig(target.path, target.source, executable)
+			configureErr = RemoveConfig(path, target.Name, executable)
 		}
 		if configureErr != nil {
 			return configureErr
 		}
 		if selected {
-			fmt.Println("Hooks updated:", target.path)
+			fmt.Println("Hooks updated:", path)
 		} else {
-			fmt.Println("Hooks removed:", target.path)
+			fmt.Println("Hooks removed:", path)
 		}
 	}
 	return nil
@@ -53,11 +58,9 @@ func RemoveAll() error {
 	if err != nil {
 		return err
 	}
-	for _, target := range []struct{ path, source string }{
-		{filepath.Join(home, ".claude", "settings.json"), "claude"},
-		{filepath.Join(home, ".codex", "hooks.json"), "codex"},
-	} {
-		if err := RemoveConfig(target.path, target.source); err != nil {
+	for _, target := range agent.Definitions() {
+		path := filepath.Join(home, target.HookPath)
+		if err := RemoveConfig(path, target.Name); err != nil {
 			return err
 		}
 	}
@@ -79,15 +82,11 @@ func InspectConfiguration(source string) (ConfigurationState, error) {
 	if err != nil {
 		return ConfigurationState{}, err
 	}
-	path := ""
-	switch source {
-	case "claude":
-		path = filepath.Join(home, ".claude", "settings.json")
-	case "codex":
-		path = filepath.Join(home, ".codex", "hooks.json")
-	default:
+	definition, ok := agent.Lookup(source)
+	if !ok {
 		return ConfigurationState{}, fmt.Errorf("unknown hook source %q", source)
 	}
+	path := filepath.Join(home, definition.HookPath)
 	state := ConfigurationState{Path: path}
 	contents, err := os.ReadFile(path)
 	if os.IsNotExist(err) {

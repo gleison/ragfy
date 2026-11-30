@@ -55,11 +55,11 @@ func TestGroundingSplitsTruncatedBatchAndRetriesInvalidShape(t *testing.T) {
 }
 
 func TestGroundingKeepsConfirmedFactAndNarrowsMixedClaim(t *testing.T) {
-	spine := "CODEX: O SQLite grava a sessão em uma única transação.\n\nCODEX: A deduplicação roda nos modos local e harness.\n\nCODEX: O SQLite grava a fonte e os registros em uma única transação."
+	spine := "CODEX: O SQLite grava a sessão em uma única transação.\n\nCODEX: A deduplicação roda nos modos local e agent.\n\nCODEX: O SQLite grava a fonte e os registros em uma única transação."
 	_, refs := digest.ReferenceWindow(spine, 1)
 	response := `{"problems":[],"decisions":[],"preferences":[],"facts":[
 		{"fact":"O SQLite grava a sessão em uma única transação","evidence":"W1M1","visibility":"project"},
-		{"fact":"A deduplicação roda nos modos local e harness e compara apenas texto idêntico","evidence":"W1M2","visibility":"project"}]}`
+		{"fact":"A deduplicação roda nos modos local e agent e compara apenas texto idêntico","evidence":"W1M2","visibility":"project"}]}`
 	documents, audit, err := digest.MergeWindowResponses([]digest.WindowResponse{{Text: response, References: refs}}, spine)
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +71,7 @@ func TestGroundingKeepsConfirmedFactAndNarrowsMixedClaim(t *testing.T) {
 	}}
 	reviewer := &responseGenerator{responses: []string{
 		`{"relation":"complements"}`,
-		`{"relation":"complements","quote":"A deduplicação roda nos modos local e harness.","new_state":"A deduplicação roda nos modos local e harness.","subject":"deduplicação","verb":"roda"}`,
+		`{"relation":"complements","quote":"A deduplicação roda nos modos local e agent.","new_state":"A deduplicação roda nos modos local e agent.","subject":"deduplicação","verb":"roda"}`,
 	}}
 	extractor := NewGenerative(nil, reviewer, verifier)
 	retained, err := extractor.verifyGrounding(context.Background(), Request{Spine: spine}, documents, refs, &audit)
@@ -79,7 +79,7 @@ func TestGroundingKeepsConfirmedFactAndNarrowsMixedClaim(t *testing.T) {
 		t.Fatalf("expected both supported facts, got %#v, reviewer calls=%d, err=%v", retained, reviewer.calls, err)
 	}
 	if retained[0].Title != "O SQLite grava a sessão em uma única transação" ||
-		retained[1].Title != "A deduplicação roda nos modos local e harness." ||
+		retained[1].Title != "A deduplicação roda nos modos local e agent." ||
 		retained[1].Metadata["evidence_ids"] != "W1M2" || audit.Rejected["partially_unsupported_claim"] != 1 {
 		t.Fatalf("unexpected retained facts or audit: %#v (%s)", retained, audit.Summary())
 	}

@@ -925,7 +925,7 @@ func TestLocalDigestKeepsOneProjectFactAndExplicitDecision(t *testing.T) {
 	const (
 		evidence   = "O Ragfy reaproveita o gerador llama.cpp e o cache dos embeddings para extrair e reconciliar conhecimento."
 		decision   = "O modelo padrão sugerido no setup deve ser qwen3:4b-instruct-2507-q8_0."
-		distinct   = "A configuração usa harness por padrão nas instalações existentes."
+		distinct   = "A configuração usa agent por padrão nas instalações existentes."
 		preference = "Prefiro respostas curtas em todos os projetos."
 	)
 	response := fmt.Sprintf(`{"problems":[],"facts":[

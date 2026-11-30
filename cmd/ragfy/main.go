@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"ragfy/internal/agent"
 	"ragfy/internal/api"
 	"ragfy/internal/buildinfo"
 	appconfig "ragfy/internal/config"
@@ -166,14 +167,11 @@ func ingest(arguments []string, output io.Writer) error {
 	project := flags.String("project", "", "limit extracted knowledge to a project")
 	text := flags.String("text", "", "process text directly instead of files")
 	title := flags.String("title", "", "title for manually ingested text")
-	provider := flags.String("provider", "", "use codex or claude for knowledge extraction")
+	provider := flags.String("provider", "", "use a configured provider for knowledge extraction")
 	if err := flags.Parse(arguments); err != nil {
 		return errors.New("run `ragfy help ingest` for usage")
 	}
 	payload := api.IngestPayload{Project: *project, Text: *text, Title: *title, Provider: *provider}
-	if *provider != "" && *provider != "codex" && *provider != "claude" {
-		return errors.New("provider must be codex or claude")
-	}
 	if strings.TrimSpace(*text) != "" {
 		if flags.NArg() != 0 {
 			return errors.New("text ingest does not accept a path; run `ragfy help ingest`")
@@ -537,47 +535,33 @@ func knowledgePipeline(dataDirectory string, configuration appconfig.Config, gen
 	if err := os.MkdirAll(agentDirectory, 0700); err != nil {
 		return nil, nil, err
 	}
-	schemaPath := filepath.Join(agentDirectory, "digest.schema.json")
-	if err := os.WriteFile(schemaPath, []byte(digest.JSONSchema+"\n"), 0600); err != nil {
-		return nil, nil, err
-	}
-	reviewSchemaPath := filepath.Join(agentDirectory, "fact-review.schema.json")
-	if err := os.WriteFile(reviewSchemaPath, []byte(extraction.ReviewSchema+"\n"), 0600); err != nil {
-		return nil, nil, err
-	}
-	groundingSchemaPath := filepath.Join(agentDirectory, "grounding.schema.json")
-	if err := os.WriteFile(groundingSchemaPath, []byte(extraction.GroundingSchema+"\n"), 0600); err != nil {
-		return nil, nil, err
-	}
-	decisionSchemaPath := filepath.Join(agentDirectory, "decision-recovery.schema.json")
-	if err := os.WriteFile(decisionSchemaPath, []byte(extraction.DecisionRecoverySchema+"\n"), 0600); err != nil {
-		return nil, nil, err
-	}
-	reconciliationSchemaPath := filepath.Join(agentDirectory, "reconciliation.schema.json")
-	if err := os.WriteFile(reconciliationSchemaPath, []byte(reconciliation.JSONSchema+"\n"), 0600); err != nil {
-		return nil, nil, err
-	}
-	if configuration.Enabled("codex") {
-		codexExecutable, executableErr := findAgentExecutable("codex")
-		if executableErr != nil {
-			return nil, nil, executableErr
+	for _, source := range configuration.Integrations {
+		build, err := agent.Factory(source, agentDirectory)
+		if err != nil {
+			return nil, nil, err
 		}
-		extractors["codex"] = extraction.NewGenerative(model.NewCodexGenerator(codexExecutable, agentDirectory, schemaPath), model.NewCodexGenerator(codexExecutable, agentDirectory, reviewSchemaPath), model.NewCodexGenerator(codexExecutable, agentDirectory, groundingSchemaPath)).WithDecisionRecovery(model.NewCodexGenerator(codexExecutable, agentDirectory, decisionSchemaPath))
-		reconcilers["codex"] = reconciliation.NewGenerative(model.NewCodexGenerator(codexExecutable, agentDirectory, reconciliationSchemaPath))
-	}
-	if configuration.Enabled("claude") {
-		claudeExecutable, executableErr := findAgentExecutable("claude")
-		if executableErr != nil {
-			return nil, nil, executableErr
+		schemas := []struct {
+			name    string
+			content string
+		}{
+			{"digest", digest.JSONSchema},
+			{"fact-review", extraction.ReviewSchema},
+			{"grounding", extraction.GroundingSchema},
+			{"decision-recovery", extraction.DecisionRecoverySchema},
+			{"reconciliation", reconciliation.JSONSchema},
 		}
-		extractors["claude"] = extraction.NewGenerative(model.NewClaudeGenerator(claudeExecutable, agentDirectory, digest.JSONSchema), model.NewClaudeGenerator(claudeExecutable, agentDirectory, extraction.ReviewSchema), model.NewClaudeGenerator(claudeExecutable, agentDirectory, extraction.GroundingSchema)).WithDecisionRecovery(model.NewClaudeGenerator(claudeExecutable, agentDirectory, extraction.DecisionRecoverySchema))
-		reconcilers["claude"] = reconciliation.NewGenerative(model.NewClaudeGenerator(claudeExecutable, agentDirectory, reconciliation.JSONSchema))
+		generators := make(map[string]model.Generator, len(schemas))
+		for _, schema := range schemas {
+			generator, err := build(schema.name, schema.content)
+			if err != nil {
+				return nil, nil, fmt.Errorf("configure %s %s: %w", source, schema.name, err)
+			}
+			generators[schema.name] = generator
+		}
+		extractors[source] = extraction.NewGenerative(generators["digest"], generators["fact-review"], generators["grounding"]).WithDecisionRecovery(generators["decision-recovery"])
+		reconcilers[source] = reconciliation.NewGenerative(generators["reconciliation"])
 	}
 	return extraction.NewRouter(extractors), reconciliation.NewRouter(reconcilers), nil
-}
-
-func findAgentExecutable(name string) (string, error) {
-	return platform.FindExecutable(name)
 }
 
 func prepareDataDirectory() (string, error) {
@@ -713,7 +697,7 @@ func writeCommandHelp(output io.Writer, command string) bool {
   ragfy setup
   ragfy setup hooks
 
-Run interactive setup. Choose harness or local knowledge generation.
+Run interactive setup. Choose agent or local knowledge generation.
 Setup validates the configured models and clients, updates hooks, installs the
 background service, and waits for health.
 Use 'ragfy setup hooks' to reapply the saved integration selection without
@@ -759,8 +743,8 @@ result as useful or irrelevant. Use the candidate rank shown by show or explain
 when submitting feedback.
 `,
 		"ingest": `Usage:
-  ragfy ingest [--project <name>] [--provider codex|claude] <path>
-  ragfy ingest [--project <name>] [--provider codex|claude] [--title <title>] --text <text>
+  ragfy ingest [--project <name>] [--provider <name>] <path>
+  ragfy ingest [--project <name>] [--provider <name>] [--title <title>] --text <text>
 
 Extract durable knowledge from .md, .rst, and .txt files or text supplied directly,
 then validate, reconcile, and embed it using the same pipeline as session digest.

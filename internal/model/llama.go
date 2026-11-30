@@ -17,6 +17,7 @@ import (
 	llamasys "github.com/mutablelogic/go-llama/sys/llamacpp"
 
 	appconfig "ragfy/internal/config"
+	"ragfy/internal/llmusage"
 )
 
 const (
@@ -249,14 +250,16 @@ func (engine *Llama) Generate(ctx context.Context, prompt string) (string, error
 	return engine.generate(ctx, prompt, nil)
 }
 
-func (engine *Llama) generate(ctx context.Context, prompt string, grammar *outputGrammar) (string, error) {
+func (engine *Llama) generate(ctx context.Context, prompt string, grammar *outputGrammar) (_ string, err error) {
+	var usage llmusage.Usage
+	defer func() { llmusage.Log("local", llmusage.Request{PromptBytes: len(prompt)}, &usage, err) }()
 	if engine.chatName == "" {
 		return "", errors.New("local generation model is not configured")
 	}
 	contextSize := uint32(chatContextSize)
 	batchSize := uint32(chatBatchSize)
 	generatedText := ""
-	err := engine.runtime.WithContext(ctx, schema.ContextRequest{
+	err = engine.runtime.WithContext(ctx, schema.ContextRequest{
 		LoadModelRequest: schema.LoadModelRequest{Name: engine.chatName},
 		ContextSize:      &contextSize,
 		BatchSize:        &batchSize,
@@ -271,13 +274,13 @@ func (engine *Llama) generate(ctx context.Context, prompt string, grammar *outpu
 		if len(tokens)+chatOutputTokens > int(contextSize) {
 			return fmt.Errorf("digest prompt exceeds context budget: %d tokens", len(tokens))
 		}
-		if err := decodePrompt(ctx, task, tokens, int(batchSize)); err != nil {
+		if err := decodePrompt(ctx, task, tokens, int(batchSize), &usage.Input); err != nil {
 			return err
 		}
 		if grammar != nil {
-			generatedText, err = grammar.generate(ctx, task, len(tokens))
+			generatedText, err = grammar.generate(ctx, task, len(tokens), &usage.Output)
 		} else {
-			generatedText, err = sampleResponse(ctx, task, tokens)
+			generatedText, err = sampleResponse(ctx, task, tokens, &usage.Output)
 			generatedText = llama.ParseReasoning(generatedText).Content
 		}
 		return err
@@ -323,7 +326,7 @@ func (engine *Llama) Close() error {
 	return engine.runtime.Close()
 }
 
-func decodePrompt(ctx context.Context, task *llama.Task, tokens []llamasys.Token, batchSize int) error {
+func decodePrompt(ctx context.Context, task *llama.Task, tokens []llamasys.Token, batchSize int, inputTokens *int64) error {
 	for _, bounds := range tokenChunks(len(tokens), batchSize) {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -338,11 +341,12 @@ func decodePrompt(ctx context.Context, task *llama.Task, tokens []llamasys.Token
 		if err != nil {
 			return fmt.Errorf("digest prompt decode at token %d: %w", bounds[0], err)
 		}
+		*inputTokens += int64(bounds[1] - bounds[0])
 	}
 	return nil
 }
 
-func sampleResponse(ctx context.Context, task *llama.Task, promptTokens []llamasys.Token) (string, error) {
+func sampleResponse(ctx context.Context, task *llama.Task, promptTokens []llamasys.Token, outputTokens *int64) (string, error) {
 	parameters := llamasys.DefaultSamplerParams()
 	parameters.Temperature, parameters.TopP, parameters.TopK = 0.1, 0.8, 20
 	sampler, err := llamasys.NewSampler(task.Model(), parameters)
@@ -359,6 +363,7 @@ func sampleResponse(ctx context.Context, task *llama.Task, promptTokens []llamas
 		if err != nil {
 			return "", err
 		}
+		*outputTokens++
 		if task.Model().IsEOG(token) {
 			return output.String(), nil
 		}

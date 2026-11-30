@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"ragfy/internal/agent"
 	appconfig "ragfy/internal/config"
 	"ragfy/internal/hook"
 	"ragfy/internal/knowledge"
@@ -90,7 +91,8 @@ func Inspect(ctx context.Context, version, listenAddress string) Report {
 	}
 	report.Configured = true
 	report.Model = inspectModel(report.DataDirectory, configuration.Embedding)
-	for _, name := range []string{"codex", "claude"} {
+	for _, definition := range agent.Definitions() {
+		name := definition.Name
 		integration := Integration{Name: name, Selected: configuration.Enabled(name)}
 		if integration.Selected {
 			if executable, executableErr := platform.FindExecutable(name); executableErr == nil {
@@ -254,7 +256,10 @@ func Write(writer io.Writer, report Report, asJSON, verbose bool) error {
 
 	fmt.Fprintln(writer, "\nIntegrations")
 	for _, integration := range report.Integrations {
-		label := map[string]string{"codex": "Codex", "claude": "Claude Code"}[integration.Name]
+		label := integration.Name
+		if definition, ok := agent.Lookup(integration.Name); ok {
+			label = definition.Label
+		}
 		if !integration.Selected {
 			fmt.Fprintf(writer, "  ○ %-11s not selected\n", label)
 			continue

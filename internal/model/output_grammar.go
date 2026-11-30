@@ -135,7 +135,7 @@ func (grammar outputGrammar) sample(ctx context.Context, task *llama.Task, state
 	return 0, "", nil, fmt.Errorf("no token matches the output grammar")
 }
 
-func (grammar outputGrammar) generate(ctx context.Context, task *llama.Task, promptTokens int) (string, error) {
+func (grammar outputGrammar) generate(ctx context.Context, task *llama.Task, promptTokens int, outputTokens *int64) (string, error) {
 	states := grammar.closure([]uint32{uint32(grammar.program.Start)})
 	pieces := make(map[llamasys.Token]string)
 	var output []byte
@@ -147,6 +147,7 @@ func (grammar outputGrammar) generate(ctx context.Context, task *llama.Task, pro
 		if err != nil {
 			return "", err
 		}
+		*outputTokens++
 		output = append(output, piece...)
 		states = next
 		if grammar.complete(states) {

@@ -146,15 +146,15 @@ func TestLocalExtractionReviewsLiteralCorrectionsBeforeFactLimit(t *testing.T) {
 			{"fact":"Deduplication only runs locally","evidence":"W1M2","visibility":"project"},
 			{"fact":"The service logs extraction durations","evidence":"W1M2","visibility":"project"}]}`,
 		`{"relation":"replaces","subject":"Deduplication","old_value":"locally","new_value":"logs rejected paraphrases","quote":"Deduplication logs rejected paraphrases.","new_state":"logs rejected paraphrases"}`,
-		`{"relation":"replaces","quote":"Deduplication now runs in local and harness modes.","new_state":"Deduplication now runs in local and harness modes","subject":"Deduplication","old_value":"locally","new_value":"local and harness modes","verb":"runs"}`,
+		`{"relation":"replaces","quote":"Deduplication now runs in local and agent modes.","new_state":"Deduplication now runs in local and agent modes","subject":"Deduplication","old_value":"locally","new_value":"local and agent modes","verb":"runs"}`,
 	}}
-	spine := "USER: The service once listened on all interfaces.\n\nCODEX: Deduplication only runs locally. The service listens on loopback. Session data is written to SQLite. The model cache contains GGUF files. The worker processes queued sessions. The service logs extraction durations.\n\nCODEX: Deduplication now runs in local and harness modes.\n\nCODEX: Deduplication logs rejected paraphrases."
+	spine := "USER: The service once listened on all interfaces.\n\nCODEX: Deduplication only runs locally. The service listens on loopback. Session data is written to SQLite. The model cache contains GGUF files. The worker processes queued sessions. The service logs extraction durations.\n\nCODEX: Deduplication now runs in local and agent modes.\n\nCODEX: Deduplication logs rejected paraphrases."
 	documents, err := NewGenerative(generator, generator, nil).Extract(context.Background(), Request{Project: "ragfy", Spine: spine})
-	want := []string{"Deduplication now runs in local and harness modes", "Session data is written to SQLite", "The model cache contains GGUF files", "The service listens on loopback", "The worker processes queued sessions", "The service logs extraction durations"}
+	want := []string{"Deduplication now runs in local and agent modes", "Session data is written to SQLite", "The model cache contains GGUF files", "The service listens on loopback", "The worker processes queued sessions", "The service logs extraction durations"}
 	if err != nil || len(documents) != len(want) || generator.calls != 3 {
 		t.Fatalf("expected four surviving facts, got %#v in %d calls: %v", documents, generator.calls, err)
 	}
-	if documents[0].Metadata["evidence_ids"] != "W1M3" || documents[0].Metadata["evidence"] != "Deduplication now runs in local and harness modes." {
+	if documents[0].Metadata["evidence_ids"] != "W1M3" || documents[0].Metadata["evidence"] != "Deduplication now runs in local and agent modes." {
 		t.Fatalf("expected literal evidence from the replacement message, got %#v", documents[0].Metadata)
 	}
 
@@ -192,16 +192,16 @@ func TestSessionExtractionReviewsValidatedFactPairWithSeparateGenerator(t *testi
 	generator := &responseGenerator{responses: []string{
 		`{"problems":[],"preferences":[],"decisions":[],"facts":[
 			{"fact":"Same-source semantic deduplication only runs in local mode","evidence":"W1M1","visibility":"project"},
-			{"fact":"Same-source semantic deduplication runs in local and harness modes","evidence":"W1M2","visibility":"project"}]}`,
+			{"fact":"Same-source semantic deduplication runs in local and agent modes","evidence":"W1M2","visibility":"project"}]}`,
 	}}
 	reviewer := &responseGenerator{responses: []string{`{"relation":"replaces"}`}}
-	spine := "CODEX: Same-source semantic deduplication only runs in local mode.\n\nCODEX: Same-source semantic deduplication now runs in local and harness modes."
+	spine := "CODEX: Same-source semantic deduplication only runs in local mode.\n\nCODEX: Same-source semantic deduplication now runs in local and agent modes."
 	documents, err := NewGenerative(generator, reviewer, nil).Extract(context.Background(), Request{Provider: "claude", Spine: spine})
 	if err != nil || len(documents) != 1 || generator.calls != 1 || reviewer.calls != 1 {
 		t.Fatalf("expected one surviving candidate and separate generation calls, got %#v, calls=%d/%d, error=%v", documents, generator.calls, reviewer.calls, err)
 	}
 	document := documents[0]
-	if document.Title != "Same-source semantic deduplication runs in local and harness modes" || document.Metadata["evidence_ids"] != "W1M2" {
+	if document.Title != "Same-source semantic deduplication runs in local and agent modes" || document.Metadata["evidence_ids"] != "W1M2" {
 		t.Fatalf("expected the complete later candidate with original evidence: %#v", document)
 	}
 }

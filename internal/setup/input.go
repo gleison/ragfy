@@ -4,7 +4,10 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
+
+	"ragfy/internal/agent"
 
 	appconfig "ragfy/internal/config"
 )
@@ -34,8 +37,9 @@ func askConfiguration(input io.Reader, output io.Writer, current appconfig.Confi
 	}
 
 	fmt.Fprintln(output, "\nIntegrations (enter a comma-separated selection):")
-	fmt.Fprintf(output, "  [%s] 1. Codex\n", checkbox(current.Enabled("codex")))
-	fmt.Fprintf(output, "  [%s] 2. Claude Code\n", checkbox(current.Enabled("claude")))
+	for index, definition := range agent.Definitions() {
+		fmt.Fprintf(output, "  [%s] %d. %s\n", checkbox(current.Enabled(definition.Name)), index+1, definition.Label)
+	}
 	fmt.Fprintf(output, "Selection [%s]: ", selectionLabel(current.Integrations))
 	selection, err := readLine(reader)
 	if err != nil {
@@ -57,11 +61,11 @@ func askConfiguration(input io.Reader, output io.Writer, current appconfig.Confi
 }
 
 func askGenerationConfig(input *bufio.Reader, output io.Writer, current *appconfig.GenerationConfig) (*appconfig.GenerationConfig, error) {
-	mode := "harness"
+	mode := "agent"
 	if current != nil {
 		mode = "local"
 	}
-	fmt.Fprintf(output, "\nKnowledge generation (harness or local) [%s]: ", mode)
+	fmt.Fprintf(output, "\nKnowledge generation (agent or local) [%s]: ", mode)
 	choice, err := readLine(input)
 	if err != nil {
 		return nil, err
@@ -70,7 +74,7 @@ func askGenerationConfig(input *bufio.Reader, output io.Writer, current *appconf
 		mode = strings.ToLower(choice)
 	}
 	switch mode {
-	case "harness":
+	case "agent":
 		return nil, nil
 	case "local":
 		return askGenerationModel(input, output, current)
@@ -81,12 +85,10 @@ func askGenerationConfig(input *bufio.Reader, output io.Writer, current *appconf
 
 func askGenerationModel(input *bufio.Reader, output io.Writer, current *appconfig.GenerationConfig) (*appconfig.GenerationConfig, error) {
 	generation := appconfig.DefaultGenerationConfig()
-	label := appconfig.DefaultGenerationModel
 	if current != nil && current.URI != generation.URI {
 		generation = *current
-		label = generation.URI
 	}
-	fmt.Fprintf(output, "Generation model (instruct GGUF URI) [%s]: ", label)
+	fmt.Fprintf(output, "Generation model URI [%s]: ", generation.URI)
 	uri, err := readLine(input)
 	if err != nil {
 		return nil, err
@@ -120,11 +122,13 @@ func checkbox(enabled bool) string {
 
 func selectionLabel(integrations []string) string {
 	labels := make([]string, 0, len(integrations))
+	definitions := agent.Definitions()
 	for _, integration := range integrations {
-		if integration == "codex" {
-			labels = append(labels, "1")
-		} else if integration == "claude" {
-			labels = append(labels, "2")
+		for index, definition := range definitions {
+			if definition.Name == integration {
+				labels = append(labels, strconv.Itoa(index+1))
+				break
+			}
 		}
 	}
 	return strings.Join(labels, ",")
@@ -133,14 +137,17 @@ func selectionLabel(integrations []string) string {
 func parseIntegrations(value string) ([]string, error) {
 	var result []string
 	seen := map[string]bool{}
+	definitions := agent.Definitions()
 	for _, raw := range strings.FieldsFunc(strings.ToLower(value), func(r rune) bool { return r == ',' || r == ' ' }) {
 		name := ""
-		switch raw {
-		case "1", "codex":
-			name = "codex"
-		case "2", "claude", "claude-code":
-			name = "claude"
-		default:
+		for index, definition := range definitions {
+			label := strings.ToLower(strings.ReplaceAll(definition.Label, " ", "-"))
+			if raw == strconv.Itoa(index+1) || raw == definition.Name || raw == label {
+				name = definition.Name
+				break
+			}
+		}
+		if name == "" {
 			return nil, fmt.Errorf("unknown integration selection %q", raw)
 		}
 		if !seen[name] {

@@ -45,15 +45,15 @@ func TestSetupSelectsAndRetainsLocalGeneration(t *testing.T) {
 	if result.Generation == nil || *result.Generation != appconfig.DefaultGenerationConfig() {
 		t.Fatalf("default local model = %#v", result.Generation)
 	}
-	if !strings.Contains(output.String(), appconfig.DefaultGenerationModel) {
-		t.Fatal("setup did not suggest the Qwen3 model")
+	if !strings.Contains(output.String(), "Generation model URI ["+appconfig.DefaultGenerationURI+"]: ") {
+		t.Fatal("setup did not display the default generation model URI")
 	}
 	custom, err := askConfiguration(strings.NewReader("\n\n\nhf://example/model/custom.gguf\n"), &output, result)
 	if err != nil || custom.Generation == nil || custom.Generation.Name() != "custom.gguf" {
 		t.Fatalf("custom local model = %#v, error = %v", custom.Generation, err)
 	}
-	harness, err := askConfiguration(strings.NewReader("\n\nharness\n"), &output, custom)
-	if err != nil || harness.Generation != nil {
-		t.Fatalf("harness selection = %#v, error = %v", harness.Generation, err)
+	agent, err := askConfiguration(strings.NewReader("\n\nagent\n"), &output, custom)
+	if err != nil || agent.Generation != nil {
+		t.Fatalf("agent selection = %#v, error = %v", agent.Generation, err)
 	}
 }

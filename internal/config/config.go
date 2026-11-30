@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"ragfy/internal/agent"
 )
 
 const (
@@ -55,7 +57,12 @@ func (config GenerationConfig) Name() string {
 }
 
 func Default() Config {
-	return Config{Version: CurrentVersion, Embedding: DefaultEmbeddingConfig(), Integrations: []string{"codex", "claude"}}
+	definitions := agent.Definitions()
+	integrations := make([]string, 0, len(definitions))
+	for _, definition := range definitions {
+		integrations = append(integrations, definition.Name)
+	}
+	return Config{Version: CurrentVersion, Embedding: DefaultEmbeddingConfig(), Integrations: integrations}
 }
 
 func DefaultEmbeddingConfig() EmbeddingConfig {
@@ -187,7 +194,7 @@ func (value Config) Validate() error {
 		return errors.New("select at least one integration")
 	}
 	for _, integration := range value.Integrations {
-		if integration != "codex" && integration != "claude" {
+		if _, ok := agent.Lookup(integration); !ok {
 			return errors.New("unknown integration: " + integration)
 		}
 	}

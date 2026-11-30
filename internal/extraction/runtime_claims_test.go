@@ -29,10 +29,10 @@ func TestRuntimeClaimsRejectLogAsDatabaseAndCorrectRecallCause(t *testing.T) {
 }
 
 func TestDecisionRecoveryRequiresNearbyLiteralUserEvidence(t *testing.T) {
-	spine := "CODEX: Sem a configuração, a deduplicação roda nos modos local e harness.\n\nUSER: Pode tirar a configuração que habilita / desabilita. Deveria estar sempre habilitado.\n\nCODEX: Removi a configuração de deduplicação."
+	spine := "CODEX: Sem a configuração, a deduplicação roda nos modos local e agent.\n\nUSER: Pode tirar a configuração que habilita / desabilita. Deveria estar sempre habilitado.\n\nCODEX: Removi a configuração de deduplicação."
 	_, references := digest.ReferenceWindow(spine, 1)
 	response := `{"problems":[],"facts":[],"preferences":[],"decisions":[
-		{"decision":"Habilitar a deduplicação nos modos local e harness","evidence":"W1M1","acceptance":"explicit","visibility":"project"},
+		{"decision":"Habilitar a deduplicação nos modos local e agent","evidence":"W1M1","acceptance":"explicit","visibility":"project"},
 		{"decision":"Remover a validação de evidências","evidence":"W1M1","acceptance":"explicit","visibility":"project"}]}`
 	documents, audit, err := digest.MergeWindowResponses([]digest.WindowResponse{{Text: response, References: references}}, spine)
 	if err != nil {
@@ -164,7 +164,7 @@ func TestDecisionRecoveryRejectsConfirmationQuestionAndReviewsExactProposal(t *t
 	}{
 		{
 			name:   "question from the digest",
-			reply:  "Só para conferir, no modo local tem a deduplicação e no modo harness não. É isso mesmo?",
+			reply:  "Só para conferir, no modo local tem a deduplicação e no modo agent não. É isso mesmo?",
 			reason: "confirmation_question_is_not_acceptance",
 		},
 		{
