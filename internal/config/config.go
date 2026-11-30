@@ -17,14 +17,15 @@ import (
 )
 
 const (
-	CurrentVersion          = 1
-	DefaultEmbeddingURI     = "hf://Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf"
-	DefaultEmbeddingSHA256  = "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439"
-	DefaultEmbeddingPooling = "last"
-	DefaultQueryInstruction = "Instruct: Given a coding assistant prompt, retrieve relevant passages from the user's knowledge base that help answer the prompt.\nQuery: "
-	DefaultGenerationModel  = "qwen3:4b-instruct-2507-q8_0"
-	DefaultGenerationURI    = "hf://ggml-org/Qwen3-4B-Instruct-2507-Q8_0-GGUF/qwen3-4b-instruct-2507-q8_0.gguf"
-	DefaultGenerationSHA256 = "ae916ede1c010a26955ee8ae2e908bf8815a3f135ec860439ab924701c69d5f1"
+	CurrentVersion           = 1
+	LocalGenerationBatchSize = 2048
+	DefaultEmbeddingURI      = "hf://Qwen/Qwen3-Embedding-0.6B-GGUF/Qwen3-Embedding-0.6B-Q8_0.gguf"
+	DefaultEmbeddingSHA256   = "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439"
+	DefaultEmbeddingPooling  = "last"
+	DefaultQueryInstruction  = "Instruct: Given a coding assistant prompt, retrieve relevant passages from the user's knowledge base that help answer the prompt.\nQuery: "
+	DefaultGenerationModel   = "qwen3:4b-instruct-2507-q8_0"
+	DefaultGenerationURI     = "hf://ggml-org/Qwen3-4B-Instruct-2507-Q8_0-GGUF/qwen3-4b-instruct-2507-q8_0.gguf"
+	DefaultGenerationSHA256  = "ae916ede1c010a26955ee8ae2e908bf8815a3f135ec860439ab924701c69d5f1"
 )
 
 var ErrNotConfigured = errors.New("Ragfy has not been configured; run `ragfy setup` to get started")
@@ -44,8 +45,11 @@ type Config struct {
 }
 
 type GenerationConfig struct {
-	URI    string `json:"uri"`
-	SHA256 string `json:"sha256,omitempty"`
+	URI            string `json:"uri"`
+	SHA256         string `json:"sha256,omitempty"`
+	Threads        int32  `json:"threads,omitempty"`
+	GPULayers      *int32 `json:"gpu_layers,omitempty"`
+	MicroBatchSize uint32 `json:"microbatch_size,omitempty"`
 }
 
 func DefaultGenerationConfig() GenerationConfig {
@@ -185,6 +189,15 @@ func (value Config) Validate() error {
 	if value.Generation != nil {
 		if err := validateGGUF(value.Generation.URI, value.Generation.SHA256); err != nil {
 			return fmt.Errorf("local generation model: %w", err)
+		}
+		if value.Generation.Threads < 0 {
+			return errors.New("local generation threads must be nonnegative")
+		}
+		if value.Generation.GPULayers != nil && *value.Generation.GPULayers < -1 {
+			return errors.New("local generation gpu_layers must be -1 or greater")
+		}
+		if value.Generation.MicroBatchSize > LocalGenerationBatchSize {
+			return fmt.Errorf("local generation microbatch_size must be at most %d", LocalGenerationBatchSize)
 		}
 		if strings.EqualFold(value.Generation.Name(), value.Embedding.Name()) {
 			return errors.New("embedding and generation models must have distinct GGUF filenames")

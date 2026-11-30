@@ -102,7 +102,55 @@ func askGenerationModel(input *bufio.Reader, output io.Writer, current *appconfi
 			generation = appconfig.GenerationConfig{URI: uri}
 		}
 	}
+	if err := askGenerationResources(input, output, current, &generation); err != nil {
+		return nil, err
+	}
 	return &generation, nil
+}
+
+func askGenerationResources(input *bufio.Reader, output io.Writer, current, generation *appconfig.GenerationConfig) error {
+	gpuLayers := int32(-1)
+	if current != nil {
+		generation.Threads = current.Threads
+		generation.MicroBatchSize = current.MicroBatchSize
+		if current.GPULayers != nil {
+			gpuLayers = *current.GPULayers
+		}
+	}
+
+	threads, err := askResourceValue(input, output, "CPU threads (0 = runtime default)", generation.Threads, 0, 1<<31-1)
+	if err != nil {
+		return err
+	}
+	gpuLayers, err = askResourceValue(input, output, "GPU layers (-1 = runtime default, 0 = no layer offload)", gpuLayers, -1, 1<<31-1)
+	if err != nil {
+		return err
+	}
+	microbatch, err := askResourceValue(input, output, "Microbatch size (0 = default 2048)", int32(generation.MicroBatchSize), 0, appconfig.LocalGenerationBatchSize)
+	if err != nil {
+		return err
+	}
+
+	generation.Threads = threads
+	generation.GPULayers = nil
+	if gpuLayers >= 0 {
+		generation.GPULayers = &gpuLayers
+	}
+	generation.MicroBatchSize = uint32(microbatch)
+	return nil
+}
+
+func askResourceValue(input *bufio.Reader, output io.Writer, label string, current, minimum, maximum int32) (int32, error) {
+	fmt.Fprintf(output, "%s [%d]: ", label, current)
+	text, err := readLine(input)
+	if err != nil || text == "" {
+		return current, err
+	}
+	value, err := strconv.ParseInt(text, 10, 32)
+	if err != nil || value < int64(minimum) || value > int64(maximum) {
+		return 0, fmt.Errorf("%s requires an integer between %d and %d", label, minimum, maximum)
+	}
+	return int32(value), nil
 }
 
 func readLine(reader *bufio.Reader) (string, error) {

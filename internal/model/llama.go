@@ -22,7 +22,7 @@ import (
 
 const (
 	chatContextSize   = 32768
-	chatBatchSize     = 2048
+	chatBatchSize     = appconfig.LocalGenerationBatchSize
 	chatOutputTokens  = 4096
 	embedContextSize  = 512
 	maximumEmbedChars = 1400
@@ -32,6 +32,8 @@ type Llama struct {
 	runtime          *llama.Llama
 	chatName         string
 	chatSHA256       string
+	chatThreads      *int32
+	chatMicroBatch   uint32
 	embedName        string
 	embedSHA256      string
 	pooling          string
@@ -67,9 +69,10 @@ func NewLlamaWithConfig(ctx context.Context, directory string, config appconfig.
 }
 
 type modelSpecification struct {
-	name   string
-	url    string
-	sha256 string
+	name      string
+	url       string
+	sha256    string
+	gpuLayers *int32
 }
 
 func newLlama(ctx context.Context, directory string, embedConfig appconfig.EmbeddingConfig, generation *appconfig.GenerationConfig) (*Llama, error) {
@@ -81,7 +84,7 @@ func newLlama(ctx context.Context, directory string, embedConfig appconfig.Embed
 		return nil, err
 	}
 	engine := &Llama{runtime: runtime, embedName: embedConfig.Name(), pooling: embedConfig.Pooling, queryInstruction: embedConfig.QueryInstruction}
-	specifications := []modelSpecification{{engine.embedName, embedConfig.URI, embedConfig.SHA256}}
+	specifications := []modelSpecification{{name: engine.embedName, url: embedConfig.URI, sha256: embedConfig.SHA256}}
 	if generation != nil {
 		client, err := store.NewClient()
 		if err == nil {
@@ -91,7 +94,14 @@ func newLlama(ctx context.Context, directory string, embedConfig appconfig.Embed
 			runtime.Close()
 			return nil, fmt.Errorf("resolve local generation model path: %w", err)
 		}
-		specifications = append(specifications, modelSpecification{engine.chatName, generation.URI, generation.SHA256})
+		if generation.Threads > 0 {
+			threads := generation.Threads
+			engine.chatThreads = &threads
+		}
+		engine.chatMicroBatch = generation.MicroBatchSize
+		specifications = append(specifications, modelSpecification{
+			name: engine.chatName, url: generation.URI, sha256: generation.SHA256, gpuLayers: generation.GPULayers,
+		})
 	}
 	for _, specification := range specifications {
 		actualSHA256, err := prepareModel(ctx, runtime, specification)
@@ -119,7 +129,7 @@ func prepareModel(ctx context.Context, runtime *llama.Llama, specification model
 	}
 	log.Printf("startup: verified model %s", specification.name)
 	log.Printf("startup: loading model %s", specification.name)
-	if _, err := runtime.LoadModel(ctx, schema.LoadModelRequest{Name: specification.name}); err != nil {
+	if _, err := runtime.LoadModel(ctx, schema.LoadModelRequest{Name: specification.name, Layers: specification.gpuLayers}); err != nil {
 		return "", fmt.Errorf("load %s: %w", specification.name, err)
 	}
 	return checksum, nil
@@ -258,12 +268,17 @@ func (engine *Llama) generate(ctx context.Context, prompt string, grammar *outpu
 	}
 	contextSize := uint32(chatContextSize)
 	batchSize := uint32(chatBatchSize)
+	microBatchSize := engine.chatMicroBatch
+	if microBatchSize == 0 {
+		microBatchSize = batchSize
+	}
 	generatedText := ""
 	err = engine.runtime.WithContext(ctx, schema.ContextRequest{
 		LoadModelRequest: schema.LoadModelRequest{Name: engine.chatName},
 		ContextSize:      &contextSize,
 		BatchSize:        &batchSize,
-		UBatchSize:       &batchSize,
+		UBatchSize:       &microBatchSize,
+		Threads:          engine.chatThreads,
 	}, func(ctx context.Context, task *llama.Task) error {
 		task.CachedModel().Lock()
 		defer task.CachedModel().Unlock()

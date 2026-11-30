@@ -81,6 +81,16 @@ Prompt-hook recalls are recorded locally with their session, prompt, candidate m
 
 For knowledge generation, choose `agent` or `local` in `ragfy setup`. The local option suggests `qwen3:4b-instruct-2507-q8_0` and accepts another instruct GGUF model URI (`hf://` or `https://`) with a compatible chat template and a 32,768-token context. Ragfy downloads and verifies the model using the same `llama.cpp` runtime and model cache as embeddings. The default GGUF download is 4.28 GB. Local mode runs extraction and reconciliation for both selected clients and for manual ingestion. Existing configurations default to agent generation. [Default GGUF on Hugging Face](https://huggingface.co/ggml-org/Qwen3-4B-Instruct-2507-Q8_0-GGUF/blob/main/qwen3-4b-instruct-2507-q8_0.gguf)
 
+To tune local generation, select `local` in `ragfy setup` and enter values after the generation model URI. Press Enter to keep the displayed values. If you edit these fields directly in the `generation` object in `config.json`, restart the service to apply them.
+
+| Field | Effect |
+| --- | --- |
+| `threads` | Positive values set the CPU inference and batch thread counts. Omit or use `0` for the runtime default. |
+| `gpu_layers` | `0` disables layer offload, positive values request up to that many layers on the GPU, and `-1` or omission uses the default for the backend. |
+| `microbatch_size` | Values from `1` to `2048` set the physical batch size. Smaller values can reduce working buffers. Omit or use `0` for `2048`. |
+
+These settings apply to local generation, including extraction and reconciliation. Embeddings use their existing settings. The generation context and output budget stay the same. The settings control inference parameters and do not impose hard quotas on total CPU, GPU utilization, or RAM.
+
 The integration selection is the desired state. Running `setup` again adds hooks for selected clients and removes Ragfy hooks from deselected clients while preserving unrelated settings. `ragfy setup hooks` applies the saved selection without running the interactive setup again.
 
 `SessionStart` loads up to six of the newest active project-scoped memories, bounded to 6,000 characters, without starting the embedding model. Global memories and memories from other projects are not included in this base context. `UserPromptSubmit` remains responsible for semantic and lexical recall specific to each prompt, but omits exact records already injected during the same session. The audit marks them as `already_present`. `PreCompact` clears the session's injected-record set so relevant knowledge can be recalled again after context compaction.

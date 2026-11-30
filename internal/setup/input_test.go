@@ -57,3 +57,25 @@ func TestSetupSelectsAndRetainsLocalGeneration(t *testing.T) {
 		t.Fatalf("agent selection = %#v, error = %v", agent.Generation, err)
 	}
 }
+
+func TestSetupLocalResourceValues(t *testing.T) {
+	configured, err := askConfiguration(strings.NewReader("\n\nlocal\n\n2\n0\n256\n"), &bytes.Buffer{}, appconfig.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := askConfiguration(strings.NewReader("\n\n\n\n\n\n\n"), &bytes.Buffer{}, configured)
+	if err != nil {
+		t.Fatal(err)
+	}
+	generation := kept.Generation
+	if generation.Threads != 2 || generation.GPULayers == nil || *generation.GPULayers != 0 || generation.MicroBatchSize != 256 {
+		t.Fatalf("local resource values = %#v", generation)
+	}
+	reset, err := askConfiguration(strings.NewReader("\n\n\n\n0\n-1\n0\n"), &bytes.Buffer{}, kept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *reset.Generation != appconfig.DefaultGenerationConfig() {
+		t.Fatalf("reset generation = %#v", reset.Generation)
+	}
+}
