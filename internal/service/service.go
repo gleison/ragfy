@@ -674,7 +674,14 @@ func (service *Service) worker(ctx context.Context) {
 	}
 }
 
-func RefreshEmbeddings(ctx context.Context, repository knowledge.Repository, embedder model.Embedder, embeddingVersion string) error {
+type embeddingRepository interface {
+	EmbeddingModel(context.Context) (string, error)
+	SetEmbeddingModel(context.Context, string) error
+	Documents(context.Context) ([]knowledge.Document, error)
+	UpdateEmbedding(context.Context, string, string, []float32) error
+}
+
+func RefreshEmbeddings(ctx context.Context, repository embeddingRepository, embedder model.Embedder, embeddingVersion string) error {
 	if _, err := embedder.Embed(ctx, []string{"Ragfy local knowledge retrieval."}); err != nil {
 		return fmt.Errorf("validate multilingual embedding model: %w", err)
 	}

@@ -19,7 +19,7 @@ type memoryStatus struct {
 }
 
 func sampleHost(_ context.Context) hostSample {
-	result := hostSample{memoryAvailable: -1}
+	result := hostSample{availableMemoryPercent: unknownMetric}
 	var idle, kernel, user syscall.Filetime
 	if ok, _, _ := getSystemTimes.Call(uintptr(unsafe.Pointer(&idle)), uintptr(unsafe.Pointer(&kernel)), uintptr(unsafe.Pointer(&user))); ok != 0 {
 		result.cpuIdle = filetimeTicks(idle)
@@ -28,7 +28,7 @@ func sampleHost(_ context.Context) hostSample {
 	var memory memoryStatus
 	memory.length = uint32(unsafe.Sizeof(memory))
 	if ok, _, _ := globalMemoryStatusEx.Call(uintptr(unsafe.Pointer(&memory))); ok != 0 && memory.totalPhysical > 0 {
-		result.memoryAvailable = int(memory.availablePhysical * 100 / memory.totalPhysical)
+		result.availableMemoryPercent = int(memory.availablePhysical * 100 / memory.totalPhysical)
 	}
 	return result
 }

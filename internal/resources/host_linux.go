@@ -10,7 +10,7 @@ import (
 )
 
 func sampleHost(_ context.Context) hostSample {
-	result := hostSample{memoryAvailable: -1}
+	result := hostSample{availableMemoryPercent: unknownMetric}
 	if stat, err := os.ReadFile("/proc/stat"); err == nil {
 		line, _, _ := strings.Cut(string(stat), "\n")
 		fields := strings.Fields(line)
@@ -29,12 +29,12 @@ func sampleHost(_ context.Context) hostSample {
 		}
 	}
 	if meminfo, err := os.ReadFile("/proc/meminfo"); err == nil {
-		result.memoryAvailable = linuxMemoryAvailable(meminfo)
+		result.availableMemoryPercent = linuxAvailableMemoryPercent(meminfo)
 	}
 	return result
 }
 
-func linuxMemoryAvailable(meminfo []byte) int {
+func linuxAvailableMemoryPercent(meminfo []byte) int {
 	scanner := bufio.NewScanner(bytes.NewReader(meminfo))
 	var total uint64
 	var available uint64
@@ -53,7 +53,7 @@ func linuxMemoryAvailable(meminfo []byte) int {
 		}
 	}
 	if total == 0 || !hasAvailable || available > total {
-		return -1
+		return unknownMetric
 	}
 	return int(available * 100 / total)
 }

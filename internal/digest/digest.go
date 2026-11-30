@@ -577,12 +577,12 @@ func validateBatches(batches []extractionBatch, spine string, reviewSessionFacts
 				audit.reject("preference", index, reason, r)
 				continue
 			}
-			acceptance := or(r.Acceptance, "explicit")
+			acceptance := textOrDefault(r.Acceptance, "explicit")
 			priority := 0
 			if acceptance == "explicit" {
 				priority = 1
 			}
-			add("preference", truncate(strings.TrimSpace(r.Preference), 110), fmt.Sprintf("PREFERENCE: %s\nWHY: %s\nAPPLIES TO: %s\nACCEPTANCE: %s", r.Preference, or(r.Why, "not stated"), or(r.AppliesTo, "generally"), acceptance), resolveEvidence(r.Evidence), r.Evidence, acceptance, resolveEvidence(r.AcceptanceEvidence), scope, index, r, priority)
+			add("preference", truncate(strings.TrimSpace(r.Preference), 110), fmt.Sprintf("PREFERENCE: %s\nWHY: %s\nAPPLIES TO: %s\nACCEPTANCE: %s", r.Preference, textOrDefault(r.Why, "not stated"), textOrDefault(r.AppliesTo, "generally"), acceptance), resolveEvidence(r.Evidence), r.Evidence, acceptance, resolveEvidence(r.AcceptanceEvidence), scope, index, r, priority)
 		}
 		for position, r := range data.Decisions {
 			index := audit.Candidates["decision"] - len(data.Decisions) + position
@@ -617,7 +617,7 @@ func validateBatches(batches []extractionBatch, spine string, reviewSessionFacts
 					continue
 				}
 			}
-			acceptance := or(r.Acceptance, "explicit")
+			acceptance := textOrDefault(r.Acceptance, "explicit")
 			priority := 0
 			if acceptance == "explicit" {
 				priority = 1
@@ -632,7 +632,7 @@ func validateBatches(batches []extractionBatch, spine string, reviewSessionFacts
 					}
 				}
 			}
-			add("decision", truncate(strings.TrimSpace(r.Decision), 110), fmt.Sprintf("DECISION: %s\nWHY: %s\nCHOSEN OVER: %s\nACCEPTANCE: %s", r.Decision, or(r.Why, "not stated"), or(r.Rejected, "no specific alternative"), acceptance), evidence, evidenceIDs, acceptance, resolveEvidence(r.AcceptanceEvidence), scope, index, r, priority)
+			add("decision", truncate(strings.TrimSpace(r.Decision), 110), fmt.Sprintf("DECISION: %s\nWHY: %s\nCHOSEN OVER: %s\nACCEPTANCE: %s", r.Decision, textOrDefault(r.Why, "not stated"), textOrDefault(r.Rejected, "no specific alternative"), acceptance), evidence, evidenceIDs, acceptance, resolveEvidence(r.AcceptanceEvidence), scope, index, r, priority)
 		}
 	}
 	var result []knowledge.Document
@@ -904,11 +904,11 @@ func truncate(s string, n int) string {
 	}
 	return s[:n]
 }
-func or(a, b string) string {
-	if strings.TrimSpace(a) == "" {
-		return b
+func textOrDefault(text, fallback string) string {
+	if strings.TrimSpace(text) == "" {
+		return fallback
 	}
-	return a
+	return text
 }
 
 func (discard Discard) DecisionEvidence() (claim, evidenceIDs, replyIDs string, eligible bool) {

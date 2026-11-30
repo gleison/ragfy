@@ -110,20 +110,20 @@ func (references EvidenceReferences) validateAcceptance(evidence, acceptance, ac
 	return true, ""
 }
 
-// Later verifies ordering conservatively when a message appears more than once.
-func (references EvidenceReferences) Later(spine, evidence, laterID string) bool {
-	later, found := references[laterID]
-	if !found || later.text == "" {
+// For repeated text, the first target occurrence must follow the last occurrence of each cited message.
+func (references EvidenceReferences) MessageFollowsAllEvidence(spine, evidenceIDs, messageID string) bool {
+	message, found := references[messageID]
+	if !found || message.text == "" {
 		return false
 	}
-	start := strings.Index(spine, later.text)
-	for _, part := range strings.Split(evidence, ",") {
-		message, found := references[strings.TrimSpace(part)]
-		if !found || message.text == "" {
+	messageStart := strings.Index(spine, message.text)
+	for _, evidenceID := range strings.Split(evidenceIDs, ",") {
+		citedMessage, found := references[strings.TrimSpace(evidenceID)]
+		if !found || citedMessage.text == "" {
 			return false
 		}
-		end := strings.LastIndex(spine, message.text)
-		if end < 0 || start < end+len(message.text) {
+		lastEvidenceStart := strings.LastIndex(spine, citedMessage.text)
+		if lastEvidenceStart < 0 || messageStart < lastEvidenceStart+len(citedMessage.text) {
 			return false
 		}
 	}
@@ -136,7 +136,7 @@ func (references EvidenceReferences) LaterPassages(spine, evidence, claim string
 	terms := knowledgeTerms(claim)
 	var ranked []EvidencePassage
 	for id, message := range references {
-		if !references.Later(spine, evidence, id) {
+		if !references.MessageFollowsAllEvidence(spine, evidence, id) {
 			continue
 		}
 		best := EvidencePassage{ID: id, offset: strings.Index(spine, message.text)}
@@ -197,7 +197,7 @@ func (references EvidenceReferences) LaterFactMatch(spine, earlierIDs, laterIDs,
 	var evidence []string
 	for _, field := range strings.Split(laterIDs, ",") {
 		id := strings.TrimSpace(field)
-		if references.Later(spine, earlierIDs, id) {
+		if references.MessageFollowsAllEvidence(spine, earlierIDs, id) {
 			evidence = append(evidence, references[id].text)
 		}
 	}
@@ -207,7 +207,6 @@ func (references EvidenceReferences) LaterFactMatch(spine, earlierIDs, laterIDs,
 	return score, strings.Join(evidence, "\n\n")
 }
 
-// NearbyUserMessages finds user messages adjacent to the cited messages in their windows.
 func (references EvidenceReferences) NearbyUserMessages(evidence string) map[string]string {
 	result := make(map[string]string)
 	for _, field := range strings.Split(evidence, ",") {

@@ -135,7 +135,7 @@ func askGenerationResources(input *bufio.Reader, output io.Writer, current, gene
 		return err
 	}
 
-	fmt.Fprintf(output, "Adjust CPU threads and wait for memory automatically (yes or no) [%s]: ", adaptive)
+	fmt.Fprintf(output, "Adjust CPU and GPU usage and wait for memory automatically (yes or no) [%s]: ", adaptive)
 	choice, err := readLine(input)
 	if err != nil {
 		return err

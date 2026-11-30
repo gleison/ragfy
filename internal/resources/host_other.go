@@ -5,5 +5,5 @@ package resources
 import "context"
 
 func sampleHost(_ context.Context) hostSample {
-	return hostSample{memoryAvailable: -1}
+	return hostSample{availableMemoryPercent: unknownMetric}
 }

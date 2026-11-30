@@ -1,4 +1,3 @@
-// Package resources controls the admission and CPU parallelism of local inference.
 package resources
 
 import (
@@ -8,19 +7,25 @@ import (
 	"time"
 )
 
+const (
+	unknownMetric                   = -1
+	minimumAvailableMemoryPercent   = 5
+	recoveredAvailableMemoryPercent = 8
+	requiredMemoryRecoveryReadings  = 3
+	generationShareOfIdleCPU        = 0.5
+)
+
 type hostSample struct {
-	cpuTotal, cpuIdle uint64
-	memoryAvailable   int // Percent, or -1 when unavailable.
+	cpuTotal, cpuIdle      uint64
+	availableMemoryPercent int
 }
 
-// GenerationThreads waits for memory headroom before admitting a generation call.
-// A positive ceiling further limits the thread budget.
 func GenerationThreads(ctx context.Context, ceiling int32) (int32, error) {
 	return generationThreads(ctx, ceiling, runtime.GOMAXPROCS(0), sampleHost, wait)
 }
 
 func generationThreads(ctx context.Context, ceiling int32, cores int, sample func(context.Context) hostSample, sleep func(context.Context, time.Duration) error) (int32, error) {
-	recoverySamples := 0
+	consecutiveRecoveryReadings := 0
 	waiting := false
 	for {
 		before := sample(ctx)
@@ -31,24 +36,24 @@ func generationThreads(ctx context.Context, ceiling int32, cores int, sample fun
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
-		available := after.memoryAvailable
-		if !waiting && available >= 0 && available < 5 {
+		availablePercent := after.availableMemoryPercent
+		if !waiting && availablePercent >= 0 && availablePercent < minimumAvailableMemoryPercent {
 			waiting = true
-			log.Printf("local generation: waiting for host memory headroom available_pct=%d", available)
+			log.Printf("local generation: waiting for host memory headroom available_pct=%d", availablePercent)
 		}
 		if !waiting {
 			return threadBudget(before, after, ceiling, cores), nil
 		}
-		if available >= 8 {
-			recoverySamples++
-			if recoverySamples == 3 {
-				log.Printf("local generation: resumed after memory pressure available_pct=%d", available)
+		if availablePercent >= recoveredAvailableMemoryPercent {
+			consecutiveRecoveryReadings++
+			if consecutiveRecoveryReadings == requiredMemoryRecoveryReadings {
+				log.Printf("local generation: resumed after memory pressure available_pct=%d", availablePercent)
 				return threadBudget(before, after, ceiling, cores), nil
 			}
 		} else {
-			recoverySamples = 0
+			consecutiveRecoveryReadings = 0
 		}
-		if available < 0 {
+		if availablePercent < 0 {
 			log.Print("local generation: memory telemetry unavailable; resuming with one CPU thread")
 			return 1, nil
 		}
@@ -64,11 +69,11 @@ func threadBudget(before, after hostSample, ceiling int32, cores int) int32 {
 		total := after.cpuTotal - before.cpuTotal
 		idle := after.cpuIdle - before.cpuIdle
 		if idle <= total {
-			// Leave at least half the observed spare capacity to other work.
-			threads = max(1, int(float64(cores)*float64(idle)/float64(total)/2))
+			estimatedIdleCores := float64(cores) * float64(idle) / float64(total)
+			threads = max(1, int(estimatedIdleCores*generationShareOfIdleCPU))
 		}
 	}
-	if after.memoryAvailable < 0 {
+	if after.availableMemoryPercent < 0 {
 		threads = 1
 	}
 	if ceiling > 0 {

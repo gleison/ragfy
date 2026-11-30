@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	llama "github.com/mutablelogic/go-llama/pkg/llamacpp"
@@ -29,17 +30,24 @@ const (
 	maximumEmbedChars = 1400
 )
 
+type generationLayerPolicy interface {
+	Layers(context.Context) (int32, error)
+}
+
 type Llama struct {
-	runtime           *llama.Llama
-	chatName          string
-	chatSHA256        string
-	chatThreads       *int32
-	adaptiveResources bool
-	chatMicroBatch    uint32
-	embedName         string
-	embedSHA256       string
-	pooling           string
-	queryInstruction  string
+	runtime             *llama.Llama
+	chatName            string
+	chatSHA256          string
+	chatThreads         *int32
+	generationModelLock sync.Mutex
+	chatLayers          *int32
+	gpuProfile          generationLayerPolicy
+	adaptiveResources   bool
+	chatMicroBatch      uint32
+	embedName           string
+	embedSHA256         string
+	pooling             string
+	queryInstruction    string
 }
 
 var _ Embedder = (*Llama)(nil)
@@ -101,8 +109,13 @@ func newLlama(ctx context.Context, directory string, embedConfig appconfig.Embed
 			engine.chatThreads = &threads
 		}
 		engine.chatMicroBatch = generation.MicroBatchSize
+		engine.chatLayers = generation.GPULayers
+		if generation.AdaptiveResources && (generation.GPULayers == nil || *generation.GPULayers < 0) {
+			layers := resources.ConservativeGPULayers
+			engine.chatLayers = &layers
+		}
 		specifications = append(specifications, modelSpecification{
-			name: engine.chatName, url: generation.URI, sha256: generation.SHA256, gpuLayers: generation.GPULayers,
+			name: engine.chatName, url: generation.URI, sha256: generation.SHA256, gpuLayers: engine.chatLayers,
 		})
 	}
 	for _, specification := range specifications {
@@ -256,9 +269,20 @@ func (engine *Llama) SHA256() string { return engine.embedSHA256 }
 
 func (engine *Llama) GenerationSHA256() string { return engine.chatSHA256 }
 
-// EnableAdaptiveGeneration applies resource admission to service generation calls.
-func (engine *Llama) EnableAdaptiveGeneration() {
+func (engine *Llama) EnableAdaptiveGeneration(ctx context.Context, configuredLayers *int32) {
 	engine.adaptiveResources = true
+	if configuredLayers != nil && *configuredLayers == 0 {
+		return
+	}
+	info := engine.runtime.GPUInfo(ctx)
+	if len(info.Devices) == 0 {
+		return
+	}
+	layers := int32(-1)
+	if configuredLayers != nil {
+		layers = *configuredLayers
+	}
+	engine.gpuProfile = resources.NewGPUProfile(info.Backend, len(info.Devices), info.Devices[0].Name, layers)
 }
 
 var ErrOutputBudget = errors.New("digest output exceeded token budget")
@@ -281,6 +305,11 @@ func (engine *Llama) generate(ctx context.Context, prompt string, grammar *outpu
 	}
 	threads := engine.chatThreads
 	if engine.adaptiveResources {
+		engine.generationModelLock.Lock()
+		defer engine.generationModelLock.Unlock()
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		var ceiling int32
 		if threads != nil {
 			ceiling = *threads
@@ -290,10 +319,15 @@ func (engine *Llama) generate(ctx context.Context, prompt string, grammar *outpu
 			return "", err
 		}
 		threads = &budget
+		if engine.gpuProfile != nil {
+			if err := engine.unloadGenerationModelIfLayersChanged(ctx); err != nil {
+				return "", err
+			}
+		}
 	}
 	generatedText := ""
 	err = engine.runtime.WithContext(ctx, schema.ContextRequest{
-		LoadModelRequest: schema.LoadModelRequest{Name: engine.chatName},
+		LoadModelRequest: schema.LoadModelRequest{Name: engine.chatName, Layers: engine.chatLayers},
 		ContextSize:      &contextSize,
 		BatchSize:        &batchSize,
 		UBatchSize:       &microBatchSize,
@@ -320,6 +354,22 @@ func (engine *Llama) generate(ctx context.Context, prompt string, grammar *outpu
 		return err
 	})
 	return generatedText, err
+}
+
+func (engine *Llama) unloadGenerationModelIfLayersChanged(ctx context.Context) error {
+	layers, err := engine.gpuProfile.Layers(ctx)
+	if err != nil {
+		return err
+	}
+	if (engine.chatLayers == nil && layers == -1) || (engine.chatLayers != nil && *engine.chatLayers == layers) {
+		return nil
+	}
+	if _, err := engine.runtime.UnloadModel(ctx, engine.chatName); err != nil {
+		return fmt.Errorf("unload local generation model for GPU adjustment: %w", err)
+	}
+	engine.chatLayers = &layers
+	log.Printf("local generation: changing GPU offload gpu_layers=%d", layers)
+	return nil
 }
 
 func tokenizeChatPrompt(chatModel *llamasys.Model, prompt string) ([]llamasys.Token, error) {

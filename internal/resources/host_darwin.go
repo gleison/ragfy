@@ -25,7 +25,7 @@ import (
 )
 
 func sampleHost(ctx context.Context) hostSample {
-	result := hostSample{memoryAvailable: -1}
+	result := hostSample{availableMemoryPercent: unknownMetric}
 	var ticks C.host_cpu_load_info_data_t
 	if C.cpu_ticks(&ticks) == C.KERN_SUCCESS {
 		for _, value := range ticks.cpu_ticks {
@@ -40,7 +40,7 @@ func sampleHost(ctx context.Context) hostSample {
 		if found {
 			percent, err := strconv.Atoi(strings.TrimSuffix(strings.TrimSpace(value), "%"))
 			if err == nil && percent >= 0 && percent <= 100 {
-				result.memoryAvailable = percent
+				result.availableMemoryPercent = percent
 			}
 		}
 	}

@@ -86,11 +86,15 @@ To tune local generation, select `local` in `ragfy setup` and enter values after
 | Field | Effect |
 | --- | --- |
 | `threads` | Positive values set the CPU inference and batch thread counts. With adaptive resources enabled, the value serves as a ceiling. Omit or use `0` for automatic selection in adaptive mode or the runtime default in manual mode. |
-| `gpu_layers` | `0` disables layer offload, positive values request up to that many layers on the GPU, and `-1` or omission uses the default for the backend. |
+| `gpu_layers` | `0` disables layer offload, positive values request up to that many layers on the GPU, and `-1` or omission lets adaptive mode choose the layer budget, or uses the backend default in manual mode. |
 | `microbatch_size` | Values from `1` to `2048` set the physical batch size. Smaller values can reduce working buffers. Omit or use `0` for `2048`. |
-| `adaptive_resources` | Opt in to host-aware CPU thread selection and waiting for memory headroom before service generation calls. Enable it when setup asks about automatic resource adjustment. |
+| `adaptive_resources` | Opt in to host-aware CPU thread selection, GPU offload adjustment, and waiting for memory headroom before service generation calls. Enable it when setup asks about automatic resource adjustment. |
 
 Adaptive mode samples system CPU activity before each generation call. It uses up to half the estimated spare CPU capacity, rounded down with a minimum of one thread. Below 5% available memory it waits to start the next call, logs why, and resumes after three readings at or above 8%. Linux uses `/proc`, macOS uses Mach CPU counters and the system memory indicator, and Windows uses system performance and physical memory counters. Unavailable telemetry falls back to one CPU thread. The generation model remains loaded while waiting.
+
+For GPU telemetry, adaptive mode supports a single Metal device on macOS and a single CUDA device that matches `nvidia-smi`. Apple Silicon's unified memory is handled by the host memory check. On x86 CUDA systems, the driver-reported free framebuffer memory is an additional signal. If GPU utilization reaches 85% or free framebuffer memory falls below 512 MiB, Ragfy waits briefly and samples again. Sustained pressure reduces layer offload to at most four layers and at most half of a positive configured limit. Three quiet readings spaced at least ten seconds apart restore the configured budget. A change reloads only the generation model between calls.
+
+With incomplete GPU telemetry, adaptive mode keeps the explicit layer setting or limits automatic offload to eight layers. If the policy already reduced offload under pressure, it keeps that reduction until it can confirm recovery.
 
 These settings apply to local generation, including extraction and reconciliation. Embeddings use their existing settings. The generation context and output budget stay the same. The settings control inference parameters and do not impose hard quotas on total CPU, GPU utilization, or RAM.
 

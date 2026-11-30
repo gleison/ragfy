@@ -51,7 +51,7 @@ func TestGenerationWaitsForStableMemoryRecovery(t *testing.T) {
 func TestGenerationWaitCanBeCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	sample := func(context.Context) hostSample { return hostSample{memoryAvailable: 4} }
+	sample := func(context.Context) hostSample { return hostSample{availableMemoryPercent: 4} }
 	sleep := func(ctx context.Context, delay time.Duration) error {
 		if delay == 2*time.Second {
 			cancel()

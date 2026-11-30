@@ -469,7 +469,7 @@ func serve() (resultErr error) {
 	}
 	defer embedder.Close()
 	if configuration.Generation != nil && configuration.Generation.AdaptiveResources {
-		embedder.EnableAdaptiveGeneration()
+		embedder.EnableAdaptiveGeneration(ctx, configuration.Generation.GPULayers)
 	}
 	log.Println("startup: validating embedding model and stored vectors")
 	if err := service.RefreshEmbeddings(ctx, repository, embedder, configuration.Embedding.ModelVersion()); err != nil {
@@ -510,7 +510,12 @@ func serve() (resultErr error) {
 	return err
 }
 
-func knowledgePipeline(dataDirectory string, configuration appconfig.Config, generator *model.Llama) (extraction.Extractor, reconciliation.Reconciler, error) {
+type grammarGenerator interface {
+	model.Generator
+	WithOutputGrammar(pattern string) (model.Generator, error)
+}
+
+func knowledgePipeline(dataDirectory string, configuration appconfig.Config, generator grammarGenerator) (extraction.Extractor, reconciliation.Reconciler, error) {
 	extractors := map[string]extraction.Extractor{}
 	reconcilers := map[string]reconciliation.Reconciler{}
 	if configuration.Generation != nil {
