@@ -18,6 +18,7 @@ import (
 
 	appconfig "ragfy/internal/config"
 	"ragfy/internal/llmusage"
+	"ragfy/internal/resources"
 )
 
 const (
@@ -29,15 +30,16 @@ const (
 )
 
 type Llama struct {
-	runtime          *llama.Llama
-	chatName         string
-	chatSHA256       string
-	chatThreads      *int32
-	chatMicroBatch   uint32
-	embedName        string
-	embedSHA256      string
-	pooling          string
-	queryInstruction string
+	runtime           *llama.Llama
+	chatName          string
+	chatSHA256        string
+	chatThreads       *int32
+	adaptiveResources bool
+	chatMicroBatch    uint32
+	embedName         string
+	embedSHA256       string
+	pooling           string
+	queryInstruction  string
 }
 
 var _ Embedder = (*Llama)(nil)
@@ -254,6 +256,11 @@ func (engine *Llama) SHA256() string { return engine.embedSHA256 }
 
 func (engine *Llama) GenerationSHA256() string { return engine.chatSHA256 }
 
+// EnableAdaptiveGeneration applies resource admission to service generation calls.
+func (engine *Llama) EnableAdaptiveGeneration() {
+	engine.adaptiveResources = true
+}
+
 var ErrOutputBudget = errors.New("digest output exceeded token budget")
 
 func (engine *Llama) Generate(ctx context.Context, prompt string) (string, error) {
@@ -272,13 +279,25 @@ func (engine *Llama) generate(ctx context.Context, prompt string, grammar *outpu
 	if microBatchSize == 0 {
 		microBatchSize = batchSize
 	}
+	threads := engine.chatThreads
+	if engine.adaptiveResources {
+		var ceiling int32
+		if threads != nil {
+			ceiling = *threads
+		}
+		budget, err := resources.GenerationThreads(ctx, ceiling)
+		if err != nil {
+			return "", err
+		}
+		threads = &budget
+	}
 	generatedText := ""
 	err = engine.runtime.WithContext(ctx, schema.ContextRequest{
 		LoadModelRequest: schema.LoadModelRequest{Name: engine.chatName},
 		ContextSize:      &contextSize,
 		BatchSize:        &batchSize,
 		UBatchSize:       &microBatchSize,
-		Threads:          engine.chatThreads,
+		Threads:          threads,
 	}, func(ctx context.Context, task *llama.Task) error {
 		task.CachedModel().Lock()
 		defer task.CachedModel().Unlock()

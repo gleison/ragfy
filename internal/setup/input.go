@@ -110,7 +110,11 @@ func askGenerationModel(input *bufio.Reader, output io.Writer, current *appconfi
 
 func askGenerationResources(input *bufio.Reader, output io.Writer, current, generation *appconfig.GenerationConfig) error {
 	gpuLayers := int32(-1)
+	adaptive := "no"
 	if current != nil {
+		if current.AdaptiveResources {
+			adaptive = "yes"
+		}
 		generation.Threads = current.Threads
 		generation.MicroBatchSize = current.MicroBatchSize
 		if current.GPULayers != nil {
@@ -118,7 +122,7 @@ func askGenerationResources(input *bufio.Reader, output io.Writer, current, gene
 		}
 	}
 
-	threads, err := askResourceValue(input, output, "CPU threads (0 = runtime default)", generation.Threads, 0, 1<<31-1)
+	threads, err := askResourceValue(input, output, "CPU threads (0 = no override; ceiling in adaptive mode)", generation.Threads, 0, 1<<31-1)
 	if err != nil {
 		return err
 	}
@@ -131,6 +135,19 @@ func askGenerationResources(input *bufio.Reader, output io.Writer, current, gene
 		return err
 	}
 
+	fmt.Fprintf(output, "Adjust CPU threads and wait for memory automatically (yes or no) [%s]: ", adaptive)
+	choice, err := readLine(input)
+	if err != nil {
+		return err
+	}
+	if choice != "" {
+		adaptive = strings.ToLower(choice)
+	}
+	if adaptive != "yes" && adaptive != "no" {
+		return fmt.Errorf("adaptive resources requires yes or no")
+	}
+
+	generation.AdaptiveResources = adaptive == "yes"
 	generation.Threads = threads
 	generation.GPULayers = nil
 	if gpuLayers >= 0 {

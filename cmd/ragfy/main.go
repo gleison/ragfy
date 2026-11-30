@@ -468,6 +468,9 @@ func serve() (resultErr error) {
 		return err
 	}
 	defer embedder.Close()
+	if configuration.Generation != nil && configuration.Generation.AdaptiveResources {
+		embedder.EnableAdaptiveGeneration()
+	}
 	log.Println("startup: validating embedding model and stored vectors")
 	if err := service.RefreshEmbeddings(ctx, repository, embedder, configuration.Embedding.ModelVersion()); err != nil {
 		log.Printf("startup failed: %v", err)

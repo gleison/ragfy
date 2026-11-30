@@ -45,11 +45,12 @@ type Config struct {
 }
 
 type GenerationConfig struct {
-	URI            string `json:"uri"`
-	SHA256         string `json:"sha256,omitempty"`
-	Threads        int32  `json:"threads,omitempty"`
-	GPULayers      *int32 `json:"gpu_layers,omitempty"`
-	MicroBatchSize uint32 `json:"microbatch_size,omitempty"`
+	URI               string `json:"uri"`
+	SHA256            string `json:"sha256,omitempty"`
+	Threads           int32  `json:"threads,omitempty"`
+	GPULayers         *int32 `json:"gpu_layers,omitempty"`
+	MicroBatchSize    uint32 `json:"microbatch_size,omitempty"`
+	AdaptiveResources bool   `json:"adaptive_resources,omitempty"`
 }
 
 func DefaultGenerationConfig() GenerationConfig {
